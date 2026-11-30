@@ -1,0 +1,910 @@
+/* Dynamic Island stylesheet templated from self.theme.colorscheme.hex */
+
+* {
+  font-family: monospace, "BlexMono Nerd Font", "BlexMono Nerd Font Mono";
+  font-size: 12px;
+  border: none;
+  box-shadow: none;
+  outline-style: none;
+}
+
+button {
+  background-image: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}
+
+window#fabric-island-window {
+  background-color: transparent;
+  color: #@fg00@;
+}
+
+/* Perimeter background; padding and Cairo border-width are animated by IslandShellBox. */
+#island-shell {
+  background-color: rgba(@bg00_rgb@, @shell_opacity@);
+  border: 0px solid #@grey02@;
+  padding: 0;
+  color: #@fg00@;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, color @transition_ms@ms ease;
+}
+
+#island-shell.bump,
+#island-shell.compact {
+  border-color: #@grey02@;
+}
+
+/* Top-attached transient states */
+#island-shell.bar-only,
+#island-shell.temp-notification {
+  border-color: #@base04@;
+}
+
+#island-shell.compact.hovered,
+#island-shell.temp-notification.hovered,
+#island-shell.expanded,
+#island-shell.temp-music {
+  border-color: #@base05@;
+}
+
+#island-shell.temp-notification-critical {
+  border-color: #@base01@;
+}
+
+.reduced-motion,
+.reduced-motion * {
+  transition: none;
+}
+
+.tabular {
+  font-family: monospace, "BlexMono Nerd Font", "BlexMono Nerd Font Mono";
+}
+
+/* Compact pill & merged expanded top bar */
+#compact-pill {
+  min-height: @compact_content_height@px;
+}
+
+#compact-date {
+  font-weight: 700;
+  font-size: 12px;
+  color: #@fg00@;
+}
+
+#compact-time {
+  font-weight: 700;
+  font-size: 12px;
+  color: #@fg00@;
+}
+
+.compact-sep {
+  color: #@fg01@;
+  margin: 0px 6px;
+}
+
+#compact-battery {
+  font-weight: 600;
+  font-size: 12px;
+  color: #@fg00@;
+}
+
+#compact-battery.charging {
+  color: #@base02@;
+}
+
+#compact-battery.warning,
+#compact-battery.critical {
+  color: #@base01@;
+}
+
+/* Bar-only morph state (Volume / Brightness) */
+#bar-only-view {
+  min-height: 20px;
+}
+
+progressbar.osd-bar trough {
+  background-color: #@grey00@;
+  border-radius: 6px;
+  min-height: 10px;
+}
+
+progressbar.osd-bar progress {
+  background-color: #@base04@;
+  border-radius: 6px;
+  min-height: 10px;
+}
+
+progressbar.osd-bar.brightness progress {
+  background-color: #@base03@;
+}
+
+progressbar.osd-bar.muted progress {
+  background-color: rgba(@base04_rgb@, 0.35);
+}
+
+/* Expanded body */
+#expanded-panel {
+  margin-top: @expanded_header_padding_y@px;
+  padding-top: @expanded_padding@px;
+  border-top: @border_width@px solid #@grey00@;
+}
+
+#mpd-divider,
+#audio-divider,
+#section-divider {
+  background-color: #@grey00@;
+  min-height: @border_width@px;
+  margin: 2px 0px;
+}
+
+.panel-header {
+  font-size: 11px;
+  font-weight: 700;
+  color: #@fg01@;
+}
+
+.panel-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #@fg00@;
+}
+
+.panel-subtitle {
+  font-size: 11px;
+  color: #@fg01@;
+}
+
+.panel-muted {
+  font-size: 11px;
+  color: #@fg01@;
+}
+
+/* Buttons (explicitly override system GTK dark gradients, unified @border_width@px borders) */
+.action-btn {
+  background-image: none;
+  background-color: #@bg01@;
+  color: #@fg00@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @btn_radius@px;
+  padding: @button_padding_y@px @button_padding_x@px;
+  font-size: 11px;
+  font-weight: 600;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, color @transition_ms@ms ease;
+}
+
+.action-btn label {
+  color: #@fg00@;
+}
+
+.action-btn.compact-ctrl {
+  min-width: 22px;
+  min-height: 14px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+.action-btn:hover {
+  background-image: none;
+  background-color: #@grey01@;
+  border-color: #@base05@;
+}
+
+.action-btn:disabled {
+  opacity: 0.4;
+}
+
+.action-btn.danger:hover {
+  border-color: #@base05@;
+  color: #@base01@;
+}
+
+.action-btn.danger:hover label {
+  color: #@base01@;
+}
+
+/* Shared AudioCardView & collapsible card lists */
+.collapse-icon-btn {
+  background-image: none;
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0px 2px;
+  min-width: 14px;
+  min-height: 14px;
+  color: #@fg01@;
+  transition: color @transition_ms@ms ease;
+}
+
+.collapse-icon-btn label {
+  color: #@fg01@;
+  font-size: 12px;
+}
+
+.collapse-icon-btn:hover,
+.collapse-icon-btn:hover label,
+.section-header-row.hovered .collapse-icon-btn,
+.section-header-row.hovered .collapse-icon-btn label,
+.section-header-row.hovered .panel-header {
+  background-color: transparent;
+  border: none;
+  color: #@base05@;
+}
+
+.section-header-row .panel-header {
+  transition: color @transition_ms@ms ease;
+}
+
+.art-btn {
+  background-image: none;
+  background-color: transparent;
+  border: none;
+  padding: 0;
+}
+
+#music-art-box,
+.audio-art-box {
+  background-color: #@bg02@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @card_radius@px;
+  min-width: 46px;
+  min-height: 46px;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease;
+}
+
+.art-btn.clickable:hover #music-art-box,
+.art-btn.clickable:hover .audio-art-box {
+  background-color: #@grey01@;
+  border-color: #@base05@;
+}
+
+#music-art-placeholder {
+  font-size: 18px;
+  color: #@base05@;
+}
+
+.mpris-source-btn {
+  padding: 2px 6px;
+  font-size: 10px;
+}
+
+.mpris-source-btn.active {
+  border-color: #@base02@;
+}
+
+.mpris-source-btn.selected,
+.mpris-source-btn:hover {
+  border-color: #@base05@;
+}
+
+scale.card-slider,
+scale#music-seek,
+scale#audio-stream-vol {
+  padding: 0px 6px;
+  margin: 0px;
+  min-height: 14px;
+}
+
+scale.card-slider contents,
+scale#music-seek contents,
+scale#audio-stream-vol contents {
+  padding: 0px;
+  margin: 0px;
+  min-height: 14px;
+}
+
+scale.card-slider trough,
+scale.card-slider:focus trough,
+scale.card-slider:active trough,
+scale#music-seek trough,
+scale#music-seek:focus trough,
+scale#music-seek:active trough,
+scale#audio-stream-vol trough,
+scale#audio-stream-vol:focus trough,
+scale#audio-stream-vol:active trough {
+  background-color: #@grey00@;
+  border: none;
+  outline-style: none;
+  box-shadow: none;
+  border-radius: 4px;
+  min-height: 4px;
+  padding: 0px;
+  margin: 0px;
+}
+
+scale.card-slider highlight,
+scale#music-seek highlight,
+scale#audio-stream-vol highlight {
+  background-color: #@base05@;
+  border: none;
+  border-radius: 4px;
+}
+
+scale.card-slider slider,
+scale#music-seek slider,
+scale#audio-stream-vol slider {
+  background-color: #@fg00@;
+  border: none;
+  outline-style: none;
+  box-shadow: none;
+  border-radius: 999px;
+  min-width: 10px;
+  min-height: 10px;
+  margin: -3px 0px;
+  transition: min-width @transition_ms@ms ease, min-height @transition_ms@ms ease, margin @transition_ms@ms ease, background-color @transition_ms@ms ease;
+}
+
+scale.card-slider:hover slider,
+scale.card-slider slider:hover,
+scale.card-slider:active slider,
+scale.card-slider slider:active,
+scale#music-seek:hover slider,
+scale#music-seek slider:hover,
+scale#music-seek:active slider,
+scale#music-seek slider:active,
+scale#audio-stream-vol:hover slider,
+scale#audio-stream-vol slider:hover,
+scale#audio-stream-vol:active slider,
+scale#audio-stream-vol slider:active {
+  min-width: 13px;
+  min-height: 13px;
+  margin: -4px 0px;
+}
+
+scale.audio-vol.muted highlight,
+scale.audio-vol.muted slider {
+  background-color: rgba(@base05_rgb@, 0.35);
+}
+
+.slider-icon {
+  color: #@fg01@;
+  font-size: 11px;
+  padding: 0px;
+  margin: 0px;
+}
+
+.slider-icon-btn,
+.audio-mute-btn {
+  background-image: none;
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0px;
+  margin: 0px;
+  min-width: 16px;
+  min-height: 14px;
+  color: #@fg00@;
+  transition: color @transition_ms@ms ease;
+}
+
+.audio-mute-btn label {
+  color: #@fg00@;
+  font-size: 12px;
+}
+
+.audio-mute-btn.muted,
+.audio-mute-btn.muted label {
+  color: #@fg01@;
+}
+
+.audio-mute-btn:hover,
+.audio-mute-btn:hover label,
+.audio-mute-btn.muted:hover,
+.audio-mute-btn.muted:hover label {
+  background-color: transparent;
+  border: none;
+  color: #@base05@;
+}
+
+/* Clean borderless scrollable containers (horizontal dividers separate sections) */
+#audio-scroll,
+#notif-scroll,
+#services-scroll,
+#calendar-events-scroll,
+#calendar-grid-scroll {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+}
+
+.fabric-scroll scrollbar,
+#audio-scroll scrollbar,
+#notif-scroll scrollbar,
+#services-scroll scrollbar,
+#calendar-events-scroll scrollbar,
+#calendar-grid-scroll scrollbar {
+  background-color: transparent;
+  margin: 0px 0px 0px 4px;
+}
+
+.fabric-scroll scrollbar slider,
+#audio-scroll scrollbar slider,
+#notif-scroll scrollbar slider,
+#services-scroll scrollbar slider,
+#calendar-events-scroll scrollbar slider,
+#calendar-grid-scroll scrollbar slider {
+  background-color: #@grey02@;
+  border-radius: 4px;
+  min-width: 4px;
+  min-height: 24px;
+}
+
+.fabric-scroll scrollbar slider:hover,
+#audio-scroll scrollbar slider:hover,
+#notif-scroll scrollbar slider:hover,
+#services-scroll scrollbar slider:hover,
+#calendar-events-scroll scrollbar slider:hover,
+#calendar-grid-scroll scrollbar slider:hover {
+  background-color: #@fg01@;
+}
+
+.audio-stream-card {
+  background-color: #@bg01@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @card_radius@px;
+  padding: 6px @card_padding@px;
+  transition: border-color @transition_ms@ms ease;
+}
+
+.notif-card {
+  background-color: #@bg01@;
+  border: @border_width@px solid #@grey00@;
+  border-left: @border_width@px solid #@base04@;
+  border-radius: @card_radius@px;
+  padding: 5px @card_padding@px;
+  transition: border-color @transition_ms@ms ease;
+}
+
+.notif-card.urgency-critical {
+  border-left-color: #@base01@;
+}
+
+.notif-card.urgency-low {
+  border-left-color: #@fg01@;
+}
+
+.notif-card:hover {
+  border-color: #@base05@;
+}
+
+.notif-meta {
+  font-size: 10px;
+  font-weight: 600;
+  color: #@fg01@;
+}
+
+.notif-summary {
+  font-size: 12px;
+  font-weight: 700;
+  color: #@fg00@;
+}
+
+.notif-body {
+  font-size: 11px;
+  color: #@fg02@;
+}
+
+/* -------------------------------------------------------------------- */
+/* Reusable Edge Tabs: Columns (top-left), Workspaces (left), Services  */
+/* -------------------------------------------------------------------- */
+window#fabric-columns-window,
+window#fabric-workspaces-window,
+window#fabric-services-window,
+window#fabric-calendar-window,
+window.fabric-widget-window {
+  background-color: transparent;
+  color: #@fg00@;
+}
+
+.edge-tab-shell,
+.island-shell {
+  background-color: rgba(@bg00_rgb@, @shell_opacity@);
+  border: 0px solid #@grey02@;
+  padding: 0;
+  color: #@fg00@;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, color @transition_ms@ms ease;
+}
+
+.edge-tab-shell.bump,
+.edge-tab-shell.preview {
+  border-color: #@grey02@;
+}
+
+.edge-tab-shell.preview.hovered,
+.edge-tab-shell.expanded {
+  border-color: #@base05@;
+}
+
+.widget-expanded-panel.edge-top {
+  margin-top: @expanded_header_padding_y@px;
+  padding-top: @expanded_padding@px;
+  border-top: @border_width@px solid #@grey00@;
+}
+
+.widget-expanded-panel.edge-bottom {
+  margin-bottom: @expanded_header_padding_y@px;
+  padding-bottom: @expanded_padding@px;
+  border-bottom: @border_width@px solid #@grey00@;
+}
+
+.widget-expanded-panel.edge-left {
+  margin-left: @expanded_padding@px;
+  padding-left: @expanded_padding@px;
+  border-left: @border_width@px solid #@grey00@;
+}
+
+.widget-expanded-panel.edge-right {
+  margin-right: @expanded_padding@px;
+  padding-right: @expanded_padding@px;
+  border-right: @border_width@px solid #@grey00@;
+}
+
+#columns-expanded,
+#services-expanded,
+#calendar-expanded {
+  margin-top: @expanded_header_padding_y@px;
+  padding-top: @expanded_padding@px;
+  border-top: @border_width@px solid #@grey00@;
+}
+
+#workspaces-expanded {
+  margin-left: @expanded_padding@px;
+  padding-left: @expanded_padding@px;
+  border-left: @border_width@px solid #@grey00@;
+}
+
+#columns-scroll,
+#workspaces-scroll {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+}
+
+/* Shared WindowColumnsBar (used by top-left Columns & left Workspaces flyout) */
+.col-group {
+  background-color: transparent;
+  border-radius: @btn_radius@px;
+  padding: 0px;
+}
+
+.col-group.multi {
+  background-color: #@bg02@;
+  border: @border_width@px solid #@grey00@;
+  padding: 2px;
+  transition: border-color @transition_ms@ms ease;
+}
+
+.col-group.multi.focused {
+  border-color: #@base02@;
+}
+
+.col-group.multi.urgent {
+  border-color: #@base01@;
+}
+
+.col-group.multi:hover,
+.col-group.multi.focused:hover,
+.col-group.multi.urgent:hover {
+  border-color: #@base05@;
+}
+
+.col-floating-sep {
+  background-color: #@grey02@;
+  min-width: 2px;
+  min-height: 18px;
+  margin: 2px 3px;
+}
+
+.win-btn {
+  background-image: none;
+  background-color: #@bg01@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @btn_radius@px;
+  padding: 3px;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease;
+}
+
+.win-btn.focused {
+  border-color: #@base02@;
+}
+
+.win-btn.urgent {
+  border-color: #@base01@;
+}
+
+.win-btn:hover {
+  background-color: #@grey01@;
+  border-color: #@base05@;
+}
+
+.win-hover-preview {
+  margin-top: @expanded_padding@px;
+  padding: @card_padding@px;
+  background-color: #@bg01@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @card_radius@px;
+}
+
+/* Left Workspaces tab & rightward flyout */
+.ws-btn {
+  background-image: none;
+  min-width: 26px;
+  min-height: 22px;
+  background-color: #@bg01@;
+  color: #@fg00@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @btn_radius@px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease;
+}
+
+.ws-btn label {
+  color: #@fg00@;
+}
+
+.ws-btn.occupied {
+  background-color: #@bg02@;
+}
+
+.ws-btn.active {
+  border-color: #@base04@;
+}
+
+.ws-btn.focused {
+  border-color: #@base02@;
+}
+
+.ws-btn.urgent {
+  border-color: #@base01@;
+}
+
+.ws-btn.hovered,
+.ws-btn:hover {
+  background-color: #@grey01@;
+  border-color: #@base05@;
+}
+
+.ws-flyout-bar {
+  background-color: transparent;
+  border: none;
+  margin-left: @expanded_padding@px;
+  padding: 0px 4px 0px 6px;
+}
+
+/* Shared state pills & Services tab */
+.state-pill {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background-color: #@bg02@;
+  color: #@fg01@;
+}
+
+.state-pill.focused,
+.state-pill.online {
+  color: #@base02@;
+}
+
+.state-pill.active {
+  color: #@base04@;
+}
+
+.state-pill.urgent,
+.state-pill.offline {
+  color: #@base01@;
+}
+
+.state-pill.unavailable,
+.state-pill.unknown {
+  color: #@fg01@;
+}
+
+.svc-btn {
+  background-image: none;
+  background-color: #@bg01@;
+  color: #@fg00@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @btn_radius@px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 13px;
+  font-weight: 700;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, color @transition_ms@ms ease;
+}
+
+.svc-btn label {
+  color: #@fg00@;
+}
+
+.svc-btn.good {
+  border-color: #@base02@;
+}
+
+.svc-btn.bad {
+  border-color: #@base01@;
+}
+
+.svc-btn.neutral {
+  border-color: #@grey00@;
+}
+
+.svc-btn.selected,
+.svc-btn:hover,
+.svc-btn.good:hover,
+.svc-btn.good.selected,
+.svc-btn.bad:hover,
+.svc-btn.bad.selected,
+.svc-btn.neutral:hover,
+.svc-btn.neutral.selected {
+  background-color: #@grey01@;
+  border-color: #@base05@;
+}
+
+.svc-card {
+  background-color: #@bg01@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @card_radius@px;
+  padding: @card_padding@px;
+}
+
+.svc-card.good {
+  border-color: #@base02@;
+}
+
+.svc-card.bad {
+  border-color: #@base01@;
+}
+
+.svc-card.neutral {
+  border-color: #@grey00@;
+}
+
+.app-icon-fallback {
+  font-size: 13px;
+  color: #@fg01@;
+}
+
+/* -------------------------------------------------------------------- */
+/* Calendar Widget: Preview (Current + Next) & 4-Week Expanded View     */
+/* -------------------------------------------------------------------- */
+.cal-preview-row {
+  padding: 1px 0px;
+}
+
+.cal-preview-icon {
+  font-size: 13px;
+  color: #@base04@;
+}
+
+.cal-preview-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #@fg00@;
+}
+
+.cal-preview-meta {
+  font-size: 11px;
+  color: #@fg01@;
+}
+
+#calendar-pane-divider {
+  background-color: #@grey00@;
+  min-width: @border_width@px;
+  margin: 2px 0px;
+}
+
+.cal-weekday-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  color: #@fg01@;
+}
+
+.cal-weekday-lbl.weekend {
+  color: #@fg01@;
+  opacity: 0.75;
+}
+
+.cal-day-btn {
+  background-image: none;
+  background-color: #@bg01@;
+  color: #@fg00@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @btn_radius@px;
+  padding: 2px;
+  min-width: 30px;
+  min-height: 30px;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease;
+}
+
+.cal-day-btn .cal-day-num {
+  font-size: 11px;
+  font-weight: 700;
+  color: #@fg00@;
+}
+
+.cal-day-btn.outside-month {
+  background-color: rgba(@bg02_rgb@, 0.5);
+}
+
+.cal-day-btn.outside-month .cal-day-num {
+  color: #@fg01@;
+}
+
+.cal-day-btn.today {
+  border-color: #@base02@;
+}
+
+.cal-day-btn.today .cal-day-num {
+  color: #@base02@;
+}
+
+.cal-day-btn.selected,
+.cal-day-btn:hover {
+  background-color: #@grey01@;
+  border-color: #@base05@;
+}
+
+.cal-legend-lbl {
+  font-size: 10px;
+  color: #@fg01@;
+}
+
+.cal-event-card {
+  background-image: none;
+  background-color: #@bg01@;
+  border: @border_width@px solid #@grey00@;
+  border-radius: @card_radius@px;
+  padding: 5px @card_padding@px;
+  transition: border-color @transition_ms@ms ease, padding @transition_ms@ms ease;
+}
+
+.cal-event-btn {
+  background-image: none;
+}
+
+.cal-event-btn:hover,
+.cal-event-card:hover {
+  border-color: #@base05@;
+}
+
+.cal-event-card.cal-event-btn.focused,
+.cal-event-card.cal-event-btn.focused:hover {
+  border-color: #@base02@;
+}
+
+.cal-preview-detail {
+  font-size: 11px;
+  color: #@fg01@;
+}
+
+.cal-event-summary {
+  font-size: 12px;
+  font-weight: 700;
+  color: #@fg00@;
+}
+
+.cal-event-meta {
+  font-size: 11px;
+  color: #@fg01@;
+}
+
+.cal-event-desc {
+  font-size: 10px;
+  color: #@fg01@;
+}
+
+.cal-tag-pill {
+  background-color: #@bg02@;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.cal-tag-lbl {
+  font-size: 9px;
+  font-weight: 700;
+  color: #@fg01@;
+}
