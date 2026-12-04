@@ -34,6 +34,7 @@ class ModuleContext:
     present_and_focus: Callable[[bool], None]
     is_animating: Callable[[], bool] = lambda: False
     is_hovered: Callable[[], bool] = lambda: False
+    is_expanded: Callable[[], bool] = lambda: False
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class WidgetModule:
     """
 
     module_id: str = "widget"
+    has_preview: bool = True
     expandable: bool = True
     expand_below_preview: bool = False
     handles_hover_delays: bool = True
@@ -76,8 +78,10 @@ class WidgetModule:
         """Create and register the module's state machine."""
         raise NotImplementedError
 
-    def build_preview(self, ctx: ModuleContext) -> Gtk.Widget:
-        """Build and return the widget displayed in the PREVIEW state."""
+    def build_preview(self, ctx: ModuleContext) -> Gtk.Widget | None:
+        """Build and return the widget displayed in PREVIEW, or None if expanded-only."""
+        if not self.has_preview:
+            return None
         raise NotImplementedError
 
     def build_expanded(self, ctx: ModuleContext) -> Gtk.Widget | None:
@@ -107,18 +111,22 @@ class WidgetModule:
                 clear_focus=True,
             )
         if mode_val == "expanded":
-            classes = ("expanded", "hovered") if getattr(snapshot, "hovered", False) else ("expanded",)
+            classes: list[str] = ["expanded"]
+            if getattr(snapshot, "hovered", False):
+                classes.append("hovered")
+            if getattr(snapshot, "focused", False):
+                classes.append("focused")
             return ModePresentation(
-                stack_child="preview",
+                stack_child="preview" if self.has_preview else "bump",
                 expanded=True,
-                style_classes=classes,
+                style_classes=tuple(classes),
                 bottom_radius=16.0,
-                top_click_above_child=False,
+                top_click_above_child=not self.has_preview,
                 keyboard_mode="on-demand",
             )
         classes = ("preview", "hovered") if getattr(snapshot, "hovered", False) else ("preview",)
         return ModePresentation(
-            stack_child="preview",
+            stack_child="preview" if self.has_preview else "bump",
             expanded=False,
             style_classes=classes,
             bottom_radius=14.0,
@@ -130,6 +138,10 @@ class WidgetModule:
     def get_arm_bounds(self) -> tuple[float, float, float] | None:
         """Optional `(arm_depth, y_top, y_bot)` in shell coordinates for flyout cutout drawing."""
         return None
+
+    def is_hover_preview_active(self) -> bool:
+        """Return True while an internal hover flyout/card is active so shell position stays anchored."""
+        return False
 
     def get_scroll_widget(self) -> Gtk.ScrolledWindow | None:
         """Optional ScrolledWindow forwarded scroll events when expanded."""

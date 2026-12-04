@@ -1,24 +1,21 @@
-"""Top-right Services tab views: single-char clickable header buttons + scrollable read-only details."""
+"""Services tab views built on unified UI elements (`UIButton`, `UICard`, `UIPill`, `UIScrollArea`)."""
 
 from __future__ import annotations
 
 import time
-from typing import Callable
+from typing import Callable, Literal
 
 import gi
 
 gi.require_version("Gtk", "3.0")
-gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gtk
+from gi.repository import Gtk
 
 from fabric.widgets.box import Box
-from fabric.widgets.scrolledwindow import ScrolledWindow
 
 from ..services.services import ServicesProvider, ServicesSnapshot
 from ..state import EdgeTabMode
-from .helpers import CenteredButton, clear_box, make_label, set_accessible_name
+from .elements import UIButton, UICard, UIPill, UIScrollArea, UIText, clear_container
 from .module_base import ModePresentation, ModuleContext
-from .modules import _enable_native_smooth_scroll
 from .shell import EdgeWidgetModule
 
 
@@ -74,12 +71,17 @@ def _service_items(snap: ServicesSnapshot) -> list[tuple[str, str, str, str]]:
 
 
 class ServicesHeaderView(Box):
-    """Top row of clickable single-char service buttons (shared between PREVIEW and EXPANDED)."""
+    """Row/column of clickable single-char service buttons (shared between PREVIEW and EXPANDED)."""
 
-    def __init__(self, *, on_select_service: Callable[[str], None]):
+    def __init__(
+        self,
+        *,
+        on_select_service: Callable[[str], None],
+        orientation: Literal["h", "v"] = "h",
+    ):
         super().__init__(
             name="services-buttons-row",
-            orientation="h",
+            orientation="v" if orientation == "v" else "h",
             spacing=6,
             h_align="center",
             v_align="center",
@@ -87,21 +89,19 @@ class ServicesHeaderView(Box):
         self._on_select_service = on_select_service
         self._sig: tuple | None = None
         self._keys_sig: tuple | None = None
-        self._buttons: dict[str, CenteredButton] = {}
-        self._first_btn: CenteredButton | None = None
+        self._buttons: dict[str, UIButton] = {}
+        self._first_btn: UIButton | None = None
 
     def focus_first(self) -> None:
         if self._first_btn is not None:
             self._first_btn.grab_focus()
 
     @staticmethod
-    def _sync_btn_classes(btn: CenteredButton, status_cls: str, *, selected: bool) -> None:
-        ctx = btn.get_style_context()
-        for cls in ("good", "bad", "neutral", "selected"):
-            ctx.remove_class(cls)
-        ctx.add_class(status_cls)
+    def _sync_btn_classes(btn: UIButton, status_cls: str, *, selected: bool) -> None:
+        classes = [status_cls]
         if selected:
-            ctx.add_class("selected")
+            classes.append("selected")
+        btn.set_state_classes(classes, all_states=("good", "bad", "neutral", "selected"))
 
     def refresh(self, snap: ServicesSnapshot, *, selected_key: str | None = None) -> bool:
         items = _service_items(snap)
@@ -115,19 +115,21 @@ class ServicesHeaderView(Box):
             self._keys_sig = keys_sig
             self._buttons.clear()
             self._first_btn = None
-            clear_box(self)
+            clear_container(self)
 
             for key, ch, tip, status_cls in items:
                 classes = ["svc-btn", status_cls]
                 if key == selected_key:
                     classes.append("selected")
-                btn = CenteredButton(
+                btn = UIButton(
                     label=ch,
+                    variant="tile",
+                    focusable=True,
                     style_classes=classes,
+                    tooltip=tip,
+                    accessible_name=f"Inspect {tip}",
                     on_clicked=lambda *_, k=key: self._on_select_service(k),
                 )
-                btn.set_tooltip_text(tip)
-                set_accessible_name(btn, f"Inspect {tip}")
                 if self._first_btn is None:
                     self._first_btn = btn
                 self._buttons[key] = btn
@@ -143,7 +145,7 @@ class ServicesHeaderView(Box):
 
 
 class ServicesDetailsView(Box):
-    """Scrollable read-only detail container modelled on NotificationsSectionView."""
+    """Scrollable read-only detail container built on `UIScrollArea`, `UICard`, and `UIPill`."""
 
     def __init__(self, *, max_width: int = 346, max_height: int = 320):
         super().__init__(name="services-details-section", orientation="v", spacing=6)
@@ -154,19 +156,18 @@ class ServicesDetailsView(Box):
         self._sig: tuple | None = None
 
         self.details_box = Box(orientation="v", spacing=6)
-        self.scroll = ScrolledWindow(
+        self.scroll = UIScrollArea(
+            self.details_box,
+            orientation="v",
             name="services-scroll",
-            min_content_size=(min(280, self._max_width), 0),
-            max_content_size=(self._max_width, self._max_height),
+            min_width=min(280, self._max_width),
+            min_height=0,
+            max_width=self._max_width,
+            max_height=self._max_height,
             propagate_width=True,
             propagate_height=True,
             kinetic_scroll=True,
-            overlay_scroll=False,
-            h_scrollbar_policy="never",
-            v_scrollbar_policy="automatic",
-            child=self.details_box,
         )
-        _enable_native_smooth_scroll(self.scroll, self.details_box)
         self.set_size_request(min(320, self._max_width), -1)
         self.add(self.scroll)
 
@@ -179,8 +180,7 @@ class ServicesDetailsView(Box):
         if clamped != self._max_width:
             self._max_width = clamped
             self.set_size_request(min(320, clamped), -1)
-            self.scroll.set_min_content_width(min(280, clamped))
-            self.scroll.set_max_content_width(clamped)
+            self.scroll.set_bounds(min_width=min(280, clamped), max_width=clamped)
 
     def update_dynamic_height(self, safe_available_h: int) -> None:
         """Resize scroll viewport dynamically to fit wrapped content up to monitor bounds."""
@@ -189,9 +189,7 @@ class ServicesDetailsView(Box):
         _min_l, list_nat_h = self.details_box.get_preferred_height_for_width(width)
         cap = max(80, min(self._max_height, safe_available_h))
         target_h = max(1, min(list_nat_h, cap))
-        self.scroll.set_min_content_height(0)
-        self.scroll.set_max_content_height(target_h)
-        self.scroll.set_min_content_height(target_h)
+        self.scroll.set_bounds(min_height=target_h, max_height=target_h)
 
     def select_key(self, key: str | None) -> None:
         self._selected_key = key
@@ -199,20 +197,20 @@ class ServicesDetailsView(Box):
             self.refresh(self._last_snap, force=True)
 
     @staticmethod
-    def _make_card(title: str, state_text: str, status_cls: str) -> tuple[Box, Box]:
-        card = Box(orientation="v", spacing=4, style_classes=["svc-card", status_cls])
-        top = Box(orientation="h", spacing=6, v_align="center")
-        top.add(make_label(title, css_class="panel-title", h_expand=True))
-        pill = make_label(state_text, css_class="state-pill")
+    def _make_card(title: str, state_text: str, status_cls: str) -> tuple[UICard, Box]:
         pill_cls = "online" if status_cls == "good" else ("offline" if status_cls == "bad" else "unknown")
-        pill.get_style_context().add_class(pill_cls)
-        top.add(pill)
-        card.add(top)
-        body = Box(orientation="v", spacing=2)
-        card.add(body)
-        return card, body
+        card = UICard(
+            variant="info",
+            orientation="v",
+            title=title,
+            pill=UIPill(state_text, variant=pill_cls),
+            status_class=status_cls,
+            spacing=4,
+            style_classes=["svc-card"],
+        )
+        return card, card.body_box
 
-    def _build_card_for_key(self, key: str, snap: ServicesSnapshot) -> Box | None:
+    def _build_card_for_key(self, key: str, snap: ServicesSnapshot) -> UICard | None:
         if key == "net":
             net = snap.network
             if not net.available:
@@ -226,27 +224,27 @@ class ServicesDetailsView(Box):
             else:
                 badge = "DISCONNECTED"
 
-            card, body = self._make_card("Network / Wi-Fi", badge, _network_status_class(snap))
+            card, body = self._make_card("NETWORK / WI-FI", badge, _network_status_class(snap))
             if not net.available:
-                body.add(make_label(net.error or "Unavailable", css_class="panel-muted", wrap=True, max_chars=38))
+                body.add(UIText(net.error or "unavailable", role="muted", wrap=True, max_chars=38))
             else:
                 radio = (
-                    "Enabled"
+                    "enabled"
                     if net.wireless_enabled is True
-                    else ("Disabled" if net.wireless_enabled is False else "Unknown")
+                    else ("disabled" if net.wireless_enabled is False else "unknown")
                 )
-                body.add(make_label(f"Wi-Fi radio: {radio}", css_class="panel-subtitle"))
+                body.add(UIText(f"wi-fi radio: {radio}", role="subtitle"))
                 if net.connected:
                     if net.ssid:
                         sig_txt = f" ({net.signal_strength}%)" if net.signal_strength is not None else ""
-                        body.add(make_label(f"SSID: {net.ssid}{sig_txt}", css_class="panel-subtitle", wrap=True, max_chars=38))
+                        body.add(UIText(f"ssid: {net.ssid}{sig_txt}", role="subtitle", wrap=True, max_chars=38))
                     elif net.connection_name:
-                        body.add(make_label(f"Connection: {net.connection_name}", css_class="panel-subtitle", wrap=True, max_chars=38))
-                    body.add(make_label(f"Internet: {net.connectivity}", css_class="panel-muted"))
+                        body.add(UIText(f"connection: {net.connection_name}", role="subtitle", wrap=True, max_chars=38))
+                    body.add(UIText(f"internet: {net.connectivity}", role="muted"))
                     if net.ipv4:
-                        body.add(make_label(f"IPv4: {net.ipv4}", css_class="panel-muted"))
+                        body.add(UIText(f"ipv4: {net.ipv4}", role="muted"))
                     if net.ipv6:
-                        body.add(make_label(f"IPv6: {net.ipv6}", css_class="panel-muted", wrap=True, max_chars=38))
+                        body.add(UIText(f"ipv6: {net.ipv6}", role="muted", wrap=True, max_chars=38))
             return card
 
         if key == "bt":
@@ -260,36 +258,36 @@ class ServicesDetailsView(Box):
             else:
                 badge = "POWERED OFF"
 
-            card, body = self._make_card("Bluetooth", badge, _bluetooth_status_class(snap))
+            card, body = self._make_card("BLUETOOTH", badge, _bluetooth_status_class(snap))
             if not bt.available:
-                body.add(make_label(bt.error or "Unavailable", css_class="panel-muted", wrap=True, max_chars=38))
+                body.add(UIText(bt.error or "unavailable", role="muted", wrap=True, max_chars=38))
             else:
-                disc = "Yes" if bt.discoverable else "No"
-                body.add(make_label(f"Adapter: {bt.adapter_name or 'Default'} • Discoverable: {disc}", css_class="panel-subtitle", wrap=True, max_chars=38))
+                disc = "yes" if bt.discoverable else "no"
+                body.add(UIText(f"adapter: {bt.adapter_name or 'default'} • discoverable: {disc}", role="subtitle", wrap=True, max_chars=38))
                 if bt.connected_devices:
-                    body.add(make_label(f"Connected: {', '.join(bt.connected_devices)}", css_class="panel-muted", wrap=True, max_chars=38))
+                    body.add(UIText(f"connected: {', '.join(bt.connected_devices)}", role="muted", wrap=True, max_chars=38))
                 else:
-                    body.add(make_label("Connected: None", css_class="panel-muted"))
+                    body.add(UIText("connected: none", role="muted"))
             return card
 
         if key == "wg":
             wg = snap.wireguard
             badge = "UNAVAILABLE" if not wg.available else ("TUNNEL UP" if wg.is_up else "DOWN")
-            card, body = self._make_card(f"WireGuard ({wg.interface})", badge, _wireguard_status_class(snap))
+            card, body = self._make_card(f"WIREGUARD ({wg.interface})", badge, _wireguard_status_class(snap))
             if not wg.available:
-                body.add(make_label(wg.error or "Unavailable", css_class="panel-muted", wrap=True, max_chars=38))
+                body.add(UIText(wg.error or "unavailable", role="muted", wrap=True, max_chars=38))
             else:
                 if wg.address:
-                    body.add(make_label(f"Address: {wg.address}", css_class="panel-subtitle"))
+                    body.add(UIText(f"address: {wg.address}", role="subtitle"))
                 if wg.listen_port:
-                    body.add(make_label(f"Listen port: {wg.listen_port}", css_class="panel-muted"))
+                    body.add(UIText(f"listen port: {wg.listen_port}", role="muted"))
                 if wg.peers:
                     for peer in wg.peers:
                         ep = peer.endpoint or "dynamic endpoint"
                         hs = "handshake ok" if peer.latest_handshake_epoch else "no handshake"
-                        body.add(make_label(f"Peer {peer.public_key[:10]}… • {ep} ({hs})", css_class="panel-muted", wrap=True, max_chars=38))
+                        body.add(UIText(f"peer {peer.public_key[:10]}… • {ep} ({hs})", role="muted", wrap=True, max_chars=38))
                 elif wg.detail:
-                    body.add(make_label(wg.detail, css_class="panel-muted", wrap=True, max_chars=38))
+                    body.add(UIText(wg.detail, role="muted", wrap=True, max_chars=38))
             return card
 
         if key.startswith("host:"):
@@ -305,17 +303,17 @@ class ServicesDetailsView(Box):
                 badge = "UNREACHABLE"
             else:
                 badge = "UNKNOWN"
-            card, body = self._make_card(f"Host: {host.name}", badge, _host_status_class(host.reachable))
-            body.add(make_label(f"Tunnel IP: {host.address}", css_class="panel-subtitle"))
+            card, body = self._make_card(host.name, badge, _host_status_class(host.reachable))
+            body.add(UIText(f"tunnel ip: {host.address}", role="subtitle"))
             if host.reachable is True and host.latency_ms is not None:
-                body.add(make_label(f"Latency: {host.latency_ms:.1f} ms", css_class="panel-muted"))
+                body.add(UIText(f"latency: {host.latency_ms:.1f} ms", role="muted"))
             elif host.error:
-                body.add(make_label(host.error, css_class="panel-muted", wrap=True, max_chars=38))
+                body.add(UIText(host.error, role="muted", wrap=True, max_chars=38))
             elif host.last_checked_at is not None:
                 age = max(0, int(time.time() - host.last_checked_at))
-                body.add(make_label(f"Checked {age}s ago", css_class="panel-muted"))
+                body.add(UIText(f"checked {age}s ago", role="muted"))
             else:
-                body.add(make_label("Not yet probed", css_class="panel-muted"))
+                body.add(UIText("not yet probed", role="muted"))
             return card
 
         return None
@@ -327,13 +325,13 @@ class ServicesDetailsView(Box):
         if not force and sig == self._sig:
             return False
         self._sig = sig
-        clear_box(self.details_box)
+        clear_container(self.details_box)
 
         card = self._build_card_for_key(active_key, snap)
         if card is not None:
             self.details_box.add(card)
         else:
-            self.details_box.add(make_label("Select a service above", css_class="panel-muted"))
+            self.details_box.add(UIText("select a service above", role="muted"))
 
         self.details_box.show_all()
         self.scroll.show()
@@ -357,9 +355,9 @@ class ServicesModule(EdgeWidgetModule):
         self._state_getter = getter
 
     def _is_expanded(self) -> bool:
-        if self._state_getter is None:
-            return False
-        return self._state_getter() == EdgeTabMode.EXPANDED
+        if self._state_getter is not None:
+            return self._state_getter() == EdgeTabMode.EXPANDED
+        return bool(self._ctx is not None and self._ctx.is_expanded())
 
     def _on_select_service(self, key: str) -> None:
         if self._ctx is None or self.details is None or self.header is None or self.provider is None:
@@ -399,7 +397,13 @@ class ServicesModule(EdgeWidgetModule):
 
     def build_preview(self, ctx: ModuleContext) -> ServicesHeaderView:
         self._ctx = ctx
-        self.header = ServicesHeaderView(on_select_service=self._on_select_service)
+        orientation: Literal["h", "v"] = (
+            "v" if ctx.tab_config.edge in ("left", "right") else "h"
+        )
+        self.header = ServicesHeaderView(
+            on_select_service=self._on_select_service,
+            orientation=orientation,
+        )
         return self.header
 
     def build_expanded(self, ctx: ModuleContext) -> ServicesDetailsView:
@@ -445,6 +449,8 @@ class ServicesModule(EdgeWidgetModule):
     def on_before_expand(self) -> None:
         if self.provider is not None:
             self.provider.refresh_all(probe_hosts=True)
+        if self.details is not None and self.details.selected_key is None:
+            self.prepare_expand()
 
     def on_focus_first(self) -> None:
         if self.header is not None:

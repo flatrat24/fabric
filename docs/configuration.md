@@ -19,9 +19,18 @@ All option defaults live in [`nix/defaults.nix`](../nix/defaults.nix) and schema
 | `transitionMs` | `250` | Animation duration in milliseconds |
 | `borderWidth` | `3` | Unified shell and control border width in pixels |
 | `flareRadius` | `14` | Concave corner flare radius where shells meet the screen edge |
-| `bumpWidth` / `bumpHeight` | `200` / `5` | Default idle bump dimensions along/from screen edge |
+| `bumpWidth` / `bumpDepth` | `200` / `5` | Default idle bump length along / depth away from screen edge |
 | `bumpHoverPadding` | `8` | Invisible hover hit-padding around idle bumps |
-| `hoverDelayMs` / `leaveDelayMs` | `120` / `200` | Enter delay before preview & leave hysteresis delay |
+| `hoverDelayMs` / `leaveDelayMs` | `120` / `200` | Enter delay before preview & unhover collapse hysteresis delay |
+| `edgeMargin` | `12` | Minimum screen-edge clearance margin when centered-bump widgets expand toward display edges |
+| `ellipsizedTextScroll` | `"always"` | Horizontal scroll behavior for ellipsized text (`"always"`, `"hover"`, or `"never"`) |
+| `batteryWarningThreshold` | `20` | Battery percentage threshold for warning color |
+| `batteryCriticalThreshold` | `10` | Battery percentage threshold for critical color |
+| `durations.notification` | `5.0` | Temporary notification popup duration in seconds |
+| `durations.music` | `3.0` | Temporary music popup duration in seconds |
+| `durations.volume` | `1.5` | Temporary volume bar popup duration in seconds |
+| `durations.brightness` | `1.5` | Temporary brightness bar popup duration in seconds |
+| `durations.compactIdle` | `5000` | Preview timeout in milliseconds when triggered by keybind/CLI while unhovered |
 | `notificationMode` | `"auto"` | `"auto"`, `"daemon"`, or `"monitor"` |
 | `notificationHistoryLimit` | `50` | Max notifications stored in memory |
 | `maxPopupNotifications` | `4` | Max simultaneous non-expanded popup cards |
@@ -31,43 +40,55 @@ All option defaults live in [`nix/defaults.nix`](../nix/defaults.nix) and schema
 
 ## Widget Placement & Sizing
 
-Every widget (`center`, `columns`, `workspaces`, `services`, `calendar`) exposes uniform placement and sizing fields (`<widget>.*` in Nix, lowercase camelCase in JSON):
+Every widget (`center`, `notifications`, `audioVisual`, `columns`, `workspaces`, `services`, `calendar`) exposes uniform placement and sizing fields (`<widget>.*` in Nix, camelCase in JSON):
 
 - `enabled` (`bool`)
 - `edge` (`"top" | "bottom" | "left" | "right"`)
 - `anchor` (`str`, e.g. `"top left"`, `"top right"`, `"top"`, `"bottom"`)
 - `marginTop`, `marginRight`, `marginBottom`, `marginLeft` (`int` >= 0)
-- `bumpWidth`, `bumpHeight` (`int` > 0)
-- `hoverPadding`, `hoverDelayMs`, `leaveDelayMs`
+- `bumpWidth`, `bumpDepth` (`null` or `int` > 0 — `bumpWidth` is along the edge, `bumpDepth` extends into the screen regardless of horizontal vs. vertical orientation; `null` uses the global default)
+- `hoverPadding`, `hoverDelayMs`, `leaveDelayMs`, `edgeMargin` (`null` uses the global default)
 - `maxPreviewWidth`, `maxPreviewHeight`
 - `maxExpandedWidth`, `maxExpandedHeight`
 - `opacity` (`null` or `0.0`–`1.0` per-widget shell override)
 
 ### Default Layout Symmetry
 
-| Widget | Edge | Anchor | Offset | Bump Size |
+| Widget | Edge | Anchor | Offset | Bump Size (`width` x `depth`) |
 | --- | --- | --- | --- | --- |
+| `notifications` | `top` | `top left` | `marginLeft = 360` | `200x5` |
 | `center` | `top` | `top` | centered | `200x5` |
+| `audioVisual` | `top` | `top right` | `marginRight = 360` | `200x5` |
 | `columns` | `top` | `top left` | `marginLeft = 48` | `200x5` |
-| `workspaces` | `left` | `top left` | `marginTop = 48` | `5x200` |
+| `workspaces` | `left` | `top left` | `marginTop = 48` | `200x5` (`5x200` rendered) |
 | `services` | `top` | `top right` | `marginRight = 48` | `200x5` |
-| `calendar` | `right` | `top right` | `marginTop = 48` | `5x200` |
+| `calendar` | `right` | `top right` | `marginTop = 48` | `200x5` (`5x200` rendered) |
 
-Both top corners (`columns` + `workspaces` on top-left; `services` + `calendar` on top-right) sit equidistant (`48px`) from their respective corners with uniform `200px` bumps.
+Both top corners (`columns` + `workspaces` on top-left; `services` + `calendar` on top-right) sit equidistant (`48px`) from their respective corners, while `notifications` and `audioVisual` flank `center` (`360px` offsets) with uniform `200x5` bumps.
 
-## Center Island Sections
+## Audio/Visual Sections & Recording
 
-Configure initial collapse states for the Center Island expanded panel:
+Configure initial collapse states for the Audio/Visual widget's dropdown sections (`PLAY CONTROLS`, `AUDIO OUTPUTS`, `VISUAL DISPLAY`), while `Notifications` expands directly to a scrollable card list without a dropdown wrapper:
 
 ```nix
-services.fabricIsland.center.sections = {
+services.fabricIsland.audioVisual.sections = {
   playControls.defaultOpen = true;
-  notifications.defaultOpen = true;
   audioOutputs.defaultOpen = false;
+  visualDisplay.defaultOpen = true;
+};
+
+services.fabricIsland.recording = {
+  directory = null; # null defaults to XDG_DOWNLOAD_DIR
+  filenameFormat = "Recording from %Y-%m-%d %H-%M-%S";
+  extension = "ogv";
+  countdownSeconds = 3;
+  openCommand = "xdg-open";
+  notifyOnFinish = true;
+  openDirectoryCommand = "xdg-open";
 };
 ```
 
-Each section header (`PLAY CONTROLS`, `NOTIFICATIONS`, `AUDIO OUTPUTS`) is clickable across its entire row to toggle open/collapsed.
+Each dropdown header (`PLAY CONTROLS`, `AUDIO OUTPUTS`, `VISUAL DISPLAY`) is clickable across its entire row to toggle open/collapsed.
 
 ## Calendar Configuration
 
@@ -97,6 +118,8 @@ Supported color values in `categoryColors`:
 
 ## Theme Palette & Semantic Colors
 
+Semantic `colors.*` entries default to `null`, automatically deriving from `palette` (`active = palette.base02`, `brightness = palette.base03`, `hover = palette.base04`, `info = palette.base02`, `urgent = palette.base01`):
+
 ```nix
 services.fabricIsland.palette = {
   bg00 = "FAF4ED";
@@ -116,10 +139,10 @@ services.fabricIsland.palette = {
 };
 
 services.fabricIsland.colors = {
-  active = "6E9D79";     # online / NOW badge / selected event border
-  brightness = "EA9D34"; # brightness OSD bar
-  hover = "286983";      # hover & active accents
-  info = "56949F";       # volume bar & normal notifications
-  urgent = "B4637A";     # warnings & critical states
+  active = null;     # null -> palette.base02
+  brightness = null; # null -> palette.base03
+  hover = null;      # null -> palette.base04
+  info = null;       # null -> palette.base02
+  urgent = null;     # null -> palette.base01
 };
 ```

@@ -1,4 +1,4 @@
-"""Center Dynamic Island widget module built on the unified IslandModuleWindow shell."""
+"""Center Dynamic Island widget module: clock/battery preview + unified transient popups."""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from fabric.widgets.box import Box
-
 from ..config import IslandConfig
 from ..services.audio import AudioOutputStream, AudioOutputsService, find_matching_audio_stream
 from ..services.battery import BatteryService
@@ -22,23 +20,29 @@ from ..services.notifications import NotificationRecord, NotificationService
 from ..state import IslandMode, IslandSnapshot, IslandStateMachine, TabCoordinator, TimerScheduler
 from .compact import CompactPill
 from .module_base import ModePresentation, ModuleContext, WidgetModule
-from .modules import (
-    AudioOutputsSectionView,
-    NotificationsSectionView,
-    PlayControlsSectionView,
-    PlayerSectionView,
-)
 from .transient import BarOnlyView, MultiNotificationPopupView, MusicPopupView
 
 
 class CenterModule(WidgetModule):
-    """Dynamic Island module providing clock/battery compact pill, popups, OSD, and expanded hub."""
+    """Center widget: clock/battery preview and unified host for notification, OSD, and music popups."""
 
     module_id = "center"
-    expandable = True
+    has_preview = True
+    expandable = False
     handles_hover_delays = False
 
-    def __init__(self, config: IslandConfig):
+    def __init__(
+        self,
+        config: IslandConfig,
+        *,
+        on_open_notifications: Callable[[], None] | None = None,
+        on_open_audio_visual: Callable[[], None] | None = None,
+        on_notifications_changed: Callable[[], None] | None = None,
+        on_media_changed: Callable[[], None] | None = None,
+        on_audio_outputs_changed: Callable[[], None] | None = None,
+        on_brightness_changed: Callable[[int], None] | None = None,
+        on_volume_changed: Callable[[int, bool], None] | None = None,
+    ):
         self.config = config
         self._ctx: ModuleContext | None = None
         self.state: IslandStateMachine | None = None
@@ -48,18 +52,18 @@ class CenterModule(WidgetModule):
         self._intentional_music_until_us: int = 0
         self._intentional_music_fallback_id: int | None = None
 
+        self._on_open_notifications = on_open_notifications
+        self._on_open_audio_visual = on_open_audio_visual
+        self._on_notifications_changed_cb = on_notifications_changed
+        self._on_media_changed_cb = on_media_changed
+        self._on_audio_outputs_changed_cb = on_audio_outputs_changed
+        self._on_brightness_changed_cb = on_brightness_changed
+        self._on_volume_changed_cb = on_volume_changed
+
         self.compact_pill: CompactPill | None = None
         self.popup_view: MultiNotificationPopupView | None = None
         self.music_popup_view: MusicPopupView | None = None
         self.bar_view: BarOnlyView | None = None
-        self.player_view: PlayerSectionView | None = None
-        self.mpd_divider: Gtk.Separator | None = None
-        self.mpd_view: PlayerSectionView | None = None
-        self.play_controls_view: PlayControlsSectionView | None = None
-        self.audio_divider: Gtk.Separator | None = None
-        self.audio_outputs_view: AudioOutputsSectionView | None = None
-        self.section_divider: Gtk.Separator | None = None
-        self.notif_view: NotificationsSectionView | None = None
 
         self.notif_service: NotificationService | None = None
         self.mpris_service: MprisService | None = None
@@ -67,6 +71,32 @@ class CenterModule(WidgetModule):
         self.battery_service: BatteryService | None = None
         self.feedback: FeedbackWatcher | None = None
         self.audio_outputs_service: AudioOutputsService | None = None
+
+    def set_navigation_callbacks(
+        self,
+        *,
+        on_open_notifications: Callable[[], None] | None = None,
+        on_open_audio_visual: Callable[[], None] | None = None,
+        on_notifications_changed: Callable[[], None] | None = None,
+        on_media_changed: Callable[[], None] | None = None,
+        on_audio_outputs_changed: Callable[[], None] | None = None,
+        on_brightness_changed: Callable[[int], None] | None = None,
+        on_volume_changed: Callable[[int, bool], None] | None = None,
+    ) -> None:
+        if on_open_notifications is not None:
+            self._on_open_notifications = on_open_notifications
+        if on_open_audio_visual is not None:
+            self._on_open_audio_visual = on_open_audio_visual
+        if on_notifications_changed is not None:
+            self._on_notifications_changed_cb = on_notifications_changed
+        if on_media_changed is not None:
+            self._on_media_changed_cb = on_media_changed
+        if on_audio_outputs_changed is not None:
+            self._on_audio_outputs_changed_cb = on_audio_outputs_changed
+        if on_brightness_changed is not None:
+            self._on_brightness_changed_cb = on_brightness_changed
+        if on_volume_changed is not None:
+            self._on_volume_changed_cb = on_volume_changed
 
     def create_state_machine(
         self,
@@ -94,119 +124,17 @@ class CenterModule(WidgetModule):
             reduced_motion=ctx.reduced_motion,
             transition_ms=ctx.transition_ms,
         )
+        self._ensure_services(ctx)
+        assert self.battery_service is not None
+        self.compact_pill.update_battery(self.battery_service.get_battery())
         return self.compact_pill
 
-    def build_transients(self, ctx: ModuleContext) -> dict[str, Gtk.Widget]:
-        self._ctx = ctx
-        content_w = max(280, ctx.config.notification_content_width(ctx.tab_config.max_expanded_width))
-        popup_w = min(520, content_w)
-        music_popup_w = min(420, max(280, ctx.config.expanded_content_width(ctx.tab_config.max_expanded_width)))
-        self.popup_view = MultiNotificationPopupView(
-            on_expand=self._on_notification_clicked_to_expand,
-            on_open_app=self._open_notification_app,
-            on_dismiss=self._dismiss_popup_notification,
-            can_open_app=self._can_open_notification_app,
-            popup_width=popup_w,
-        )
-        self.music_popup_view = MusicPopupView(
-            on_expand=self._on_music_clicked_to_expand,
-            on_previous=lambda: self.mpris_service.previous() if self.mpris_service else None,
-            on_play_pause=lambda: self.mpris_service.play_pause() if self.mpris_service else None,
-            on_next=lambda: self.mpris_service.next() if self.mpris_service else None,
-            on_seek=lambda frac: self.mpris_service.seek_to_fraction(frac) if self.mpris_service else None,
-            on_toggle_mute=self._toggle_mpris_mute,
-            on_set_volume=self._set_mpris_volume,
-            on_art_click=self._focus_mpris_player_window,
-            popup_width=music_popup_w,
-        )
-        self.bar_view = BarOnlyView()
-        return {
-            "notification": self.popup_view,
-            "music": self.music_popup_view,
-            "bar_only": self.bar_view,
-        }
+    def build_expanded(self, _ctx: ModuleContext) -> Gtk.Widget | None:
+        return None
 
-    def build_expanded(self, ctx: ModuleContext) -> Gtk.Widget:
-        self._ctx = ctx
-        self.player_view = PlayerSectionView(
-            on_previous=lambda: self.mpris_service.previous() if self.mpris_service else None,
-            on_play_pause=lambda: self.mpris_service.play_pause() if self.mpris_service else None,
-            on_next=lambda: self.mpris_service.next() if self.mpris_service else None,
-            on_seek=lambda frac: self.mpris_service.seek_to_fraction(frac) if self.mpris_service else None,
-            on_toggle_mute=self._toggle_mpris_mute,
-            on_set_volume=self._set_mpris_volume,
-            on_art_click=self._focus_mpris_player_window,
-            on_select_source=lambda bus_name: self.mpris_service.select_player(bus_name) if self.mpris_service else None,
-        )
-        self.player_view.set_no_show_all(True)
-
-        self.mpd_divider = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-        self.mpd_divider.set_name("mpd-divider")
-        self.mpd_divider.set_no_show_all(True)
-
-        self.mpd_view = PlayerSectionView(
-            on_previous=lambda: self.mpd_service.previous() if self.mpd_service else None,
-            on_play_pause=lambda: self.mpd_service.play_pause() if self.mpd_service else None,
-            on_next=lambda: self.mpd_service.next() if self.mpd_service else None,
-            on_seek=lambda frac: self.mpd_service.seek_to_fraction(frac) if self.mpd_service else None,
-            on_toggle_mute=self._toggle_mpd_mute,
-            on_set_volume=self._set_mpd_volume,
-            on_art_click=None,
-        )
-        self.mpd_view.set_no_show_all(True)
-        self.mpd_view.hide()
-
-        self.play_controls_view = PlayControlsSectionView(
-            player_view=self.player_view,
-            mpd_divider=self.mpd_divider,
-            mpd_view=self.mpd_view,
-            default_collapsed=not ctx.config.center_sections.play_controls_default_open,
-            on_collapsed_changed=self._on_expanded_section_collapsed_changed,
-        )
-
-        self.audio_divider = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-        self.audio_divider.set_name("audio-divider")
-        self.audio_divider.set_no_show_all(True)
-
-        content_w = max(280, ctx.config.notification_content_width(ctx.tab_config.max_expanded_width))
-        self.audio_outputs_view = AudioOutputsSectionView(
-            on_toggle_mute=lambda sid: self.audio_outputs_service.toggle_mute(sid) if self.audio_outputs_service else None,
-            on_set_volume=lambda sid, pct: self.audio_outputs_service.set_volume(sid, pct) if self.audio_outputs_service else None,
-            on_focus_stream=self._focus_audio_stream_window,
-            can_focus_stream=self._can_focus_audio_stream,
-            on_collapsed_changed=self._on_expanded_section_collapsed_changed,
-            default_collapsed=not ctx.config.center_sections.audio_outputs_default_open,
-            max_width=content_w,
-        )
-
-        self.section_divider = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-        self.section_divider.set_name("section-divider")
-        self.section_divider.set_no_show_all(True)
-
-        self.notif_view = NotificationsSectionView(
-            on_open_app=self._open_notification_app,
-            on_dismiss=lambda lid: self.notif_service.dismiss(lid) if self.notif_service else None,
-            on_clear=lambda: self.notif_service.clear_history() if self.notif_service else None,
-            can_open_app=self._can_open_notification_app,
-            on_collapsed_changed=self._on_expanded_section_collapsed_changed,
-            default_collapsed=not ctx.config.center_sections.notifications_default_open,
-            max_width=content_w,
-        )
-
-        self.sections_box = Box(
-            name="center-expanded-sections",
-            orientation="v",
-            spacing=6,
-            children=[
-                self.play_controls_view,
-                self.section_divider,
-                self.notif_view,
-                self.audio_divider,
-                self.audio_outputs_view,
-            ],
-        )
-
-        # Initialize system services after UI components exist
+    def _ensure_services(self, ctx: ModuleContext) -> None:
+        if self._services_ready:
+            return
         self.notif_service = NotificationService(
             history_limit=ctx.config.notification_history_limit,
             mode=ctx.config.notification_mode,
@@ -236,12 +164,37 @@ class CenterModule(WidgetModule):
             audio=self.feedback.audio_service,
             on_change=self._on_audio_outputs_changed,
         )
-
         self._services_ready = True
-        assert self.compact_pill is not None
-        self.compact_pill.update_battery(self.battery_service.get_battery())
-        self.sync_expanded_sections()
-        return self.sections_box
+
+    def build_transients(self, ctx: ModuleContext) -> dict[str, Gtk.Widget]:
+        self._ctx = ctx
+        self._ensure_services(ctx)
+        popup_w = ctx.config.notification_card_width()
+        music_popup_w = min(420, max(280, ctx.config.expanded_content_width(ctx.tab_config.max_expanded_width)))
+        self.popup_view = MultiNotificationPopupView(
+            on_expand=self._on_notification_clicked_to_expand,
+            on_open_app=self._open_notification_app,
+            on_dismiss=self._dismiss_popup_notification,
+            can_open_app=self._can_open_notification_app,
+            popup_width=popup_w,
+        )
+        self.music_popup_view = MusicPopupView(
+            on_expand=self._on_music_clicked_to_expand,
+            on_previous=lambda: self.mpris_service.previous() if self.mpris_service else None,
+            on_play_pause=lambda: self.mpris_service.play_pause() if self.mpris_service else None,
+            on_next=lambda: self.mpris_service.next() if self.mpris_service else None,
+            on_seek=lambda frac: self.mpris_service.seek_to_fraction(frac) if self.mpris_service else None,
+            on_toggle_mute=self._toggle_mpris_mute,
+            on_set_volume=self._set_mpris_volume,
+            on_art_click=self._focus_mpris_player_window,
+            popup_width=music_popup_w,
+        )
+        self.bar_view = BarOnlyView(on_click=self._on_bar_clicked_to_expand)
+        return {
+            "notification": self.popup_view,
+            "music": self.music_popup_view,
+            "bar_only": self.bar_view,
+        }
 
     def _padding_for_mode(self, mode: IslandMode) -> tuple[float, float, float, float]:
         cfg = self.config
@@ -259,26 +212,11 @@ class CenterModule(WidgetModule):
             return (py, px_f, py, px_a) if edge == "left" else (py, px_a, py, px_f)
 
         if mode == IslandMode.COMPACT:
-            pad = (
-                float(cfg.compact_padding_y),
-                float(cfg.compact_shell_padding_x),
-                float(cfg.compact_padding_y),
-                float(cfg.compact_shell_padding_x),
-            )
-            return pad
-        if mode == IslandMode.EXPANDED:
-            if edge == "bottom":
-                return (
-                    float(cfg.expanded_menu_bottom_padding),
-                    float(cfg.expanded_shell_padding_x),
-                    float(cfg.expanded_header_padding_y),
-                    float(cfg.expanded_shell_padding_x),
-                )
             return (
-                float(cfg.expanded_header_padding_y),
-                float(cfg.expanded_shell_padding_x),
-                float(cfg.expanded_menu_bottom_padding),
-                float(cfg.expanded_shell_padding_x),
+                float(cfg.compact_padding_y),
+                float(cfg.compact_shell_padding_x),
+                float(cfg.compact_padding_y),
+                float(cfg.compact_shell_padding_x),
             )
         if edge == "bottom":
             return (
@@ -307,7 +245,7 @@ class CenterModule(WidgetModule):
             )
             else "on-demand"
         )
-        above = snap.mode in (IslandMode.BUMP, IslandMode.COMPACT, IslandMode.EXPANDED)
+        above = snap.mode == IslandMode.BUMP
         pad = self._padding_for_mode(snap.mode)
 
         def _with_hover(base: tuple[str, ...]) -> tuple[str, ...]:
@@ -344,7 +282,7 @@ class CenterModule(WidgetModule):
                 style_classes=_with_hover(("bar-only",)),
                 bottom_radius=14.0,
                 padding=pad,
-                top_click_above_child=above,
+                top_click_above_child=False,
                 keyboard_mode=kb_mode,
                 enable_1s_tick=False,
             )
@@ -362,7 +300,7 @@ class CenterModule(WidgetModule):
                 style_classes=_with_hover((cls,)),
                 bottom_radius=16.0,
                 padding=pad,
-                top_click_above_child=above,
+                top_click_above_child=False,
                 keyboard_mode=kb_mode,
                 enable_1s_tick=False,
             )
@@ -376,31 +314,12 @@ class CenterModule(WidgetModule):
                 style_classes=_with_hover(("temp-music",)),
                 bottom_radius=16.0,
                 padding=pad,
-                top_click_above_child=above,
+                top_click_above_child=False,
                 keyboard_mode=kb_mode,
                 enable_1s_tick=True,
             )
 
-        if snap.mode == IslandMode.EXPANDED:
-            if self.compact_pill is not None and self.battery_service is not None:
-                self.compact_pill.update_time()
-                self.compact_pill.update_battery(self.battery_service.get_battery())
-                self.compact_pill.set_expanded(True)
-            if self.audio_outputs_service is not None:
-                self.audio_outputs_service.refresh_active()
-            self.sync_expanded_sections()
-            return ModePresentation(
-                stack_child="preview",
-                expanded=True,
-                style_classes=_with_hover(("expanded",)),
-                bottom_radius=16.0,
-                padding=pad,
-                top_click_above_child=above,
-                keyboard_mode=kb_mode,
-                enable_1s_tick=True,
-            )
-
-        # COMPACT
+        # COMPACT (preview)
         if self.compact_pill is not None and self.battery_service is not None:
             self.compact_pill.update_time()
             self.compact_pill.update_battery(self.battery_service.get_battery())
@@ -411,158 +330,39 @@ class CenterModule(WidgetModule):
             style_classes=_with_hover(("compact",)),
             bottom_radius=14.0,
             padding=pad,
-            top_click_above_child=above,
+            top_click_above_child=False,
             keyboard_mode=kb_mode,
             enable_1s_tick=True,
             clear_focus=not snap.focused,
         )
 
     def on_top_clicked(self, event: Gdk.EventButton | None, _mode_value: str) -> bool:
-        if self.state is None or self._ctx is None:
+        if self.state is None:
             return False
         if self.state.mode == IslandMode.BUMP:
             self.state.set_hovered(True)
             return True
-        if self.state.mode in (IslandMode.COMPACT, IslandMode.EXPANDED):
-            self.state.click_time_pill()
-            if self.state.mode in (IslandMode.COMPACT, IslandMode.EXPANDED):
-                self._ctx.present_and_focus(False)
+        if self.state.mode == IslandMode.COMPACT:
+            # Preview-only center widget does not expand inline.
+            return True
+        if self.state.mode == IslandMode.NOTIFICATION_POPUP:
+            self._on_notification_clicked_to_expand()
+            return True
+        if self.state.mode == IslandMode.MUSIC_POPUP:
+            self._on_music_clicked_to_expand()
+            return True
+        if self.state.mode == IslandMode.BAR_ONLY:
+            self._on_bar_clicked_to_expand()
             return True
         return False
-
-    def on_key_press(self, event: Gdk.EventKey, _mode_value: str) -> bool:
-        if self.state is None:
-            return False
-        if self.state.mode == IslandMode.COMPACT and event.keyval in (
-            Gdk.KEY_Return,
-            Gdk.KEY_KP_Enter,
-            Gdk.KEY_space,
-        ):
-            self.state.click_time_pill()
-            self.on_focus_first()
-            return True
-        return False
-
-    def on_focus_first(self) -> None:
-        if (
-            self.play_controls_view is not None
-            and self.play_controls_view.get_visible()
-            and not self.play_controls_view.collapsed
-        ):
-            if self.player_view is not None and self.player_view.get_visible() and self.player_view.play_btn.get_sensitive():
-                self.player_view.play_btn.grab_focus()
-                return
-            if self.mpd_view is not None and self.mpd_view.get_visible() and self.mpd_view.play_btn.get_sensitive():
-                self.mpd_view.play_btn.grab_focus()
-                return
-        if self.play_controls_view is not None and self.play_controls_view.get_visible():
-            self.play_controls_view.collapse_btn.grab_focus()
-            return
-        if self.audio_outputs_view is not None and self.audio_outputs_view.get_visible():
-            self.audio_outputs_view.collapse_btn.grab_focus()
-            return
-        if self.notif_view is not None and self.notif_view.get_visible():
-            if not self.notif_view.collapsed and self.notif_view._cards:
-                self.notif_view._cards[0].grab_focus()
-            else:
-                self.notif_view.collapse_btn.grab_focus()
 
     def on_apply_constraints(self, safe_max_w: int, _safe_max_h: int) -> None:
         safe_content_w = self.config.expanded_content_width(safe_max_w)
         content_w = max(280, self.config.notification_content_width(safe_max_w))
         if self.popup_view is not None:
-            self.popup_view.set_popup_width(min(520, content_w))
+            self.popup_view.set_popup_width(min(self.config.notification_card_width(), content_w))
         if self.music_popup_view is not None:
-            self.music_popup_view.set_popup_width(min(520, max(280, safe_content_w)))
-        if self.audio_outputs_view is not None:
-            self.audio_outputs_view.scroll.set_min_content_width(content_w)
-            self.audio_outputs_view.scroll.set_max_content_width(content_w)
-        if self.notif_view is not None:
-            self.notif_view.scroll.set_min_content_width(content_w)
-            self.notif_view.scroll.set_max_content_width(content_w)
-
-    def on_dynamic_height(self, safe_available_h: int) -> None:
-        if (
-            self.audio_outputs_view is None
-            or self.notif_view is None
-            or self.notif_service is None
-            or self.player_view is None
-            or self.mpd_view is None
-        ):
-            return
-        has_audio_list = (
-            self.audio_outputs_view.get_visible() and not self.audio_outputs_view.collapsed
-        )
-        has_notif_list = (
-            bool(self.notif_service.history)
-            and self.notif_view.get_visible()
-            and not self.notif_view.collapsed
-        )
-
-        if not has_audio_list:
-            self.audio_outputs_view.scroll.set_min_content_height(0)
-            self.audio_outputs_view.scroll.set_max_content_height(0)
-        if not has_notif_list:
-            self.notif_view.scroll.set_min_content_height(0)
-            self.notif_view.scroll.set_max_content_height(0)
-        if not has_audio_list and not has_notif_list:
-            return
-
-        nat_pc = (
-            self.play_controls_view.get_preferred_height()[1]
-            if self.play_controls_view is not None and self.play_controls_view.get_visible()
-            else 0
-        )
-        nat_aud_hdr = (
-            self.audio_outputs_view.header_row.get_preferred_height()[1]
-            if self.audio_outputs_view.get_visible()
-            else 0
-        )
-        nat_nh = (
-            self.notif_view.header_row.get_preferred_height()[1]
-            if self.notif_view.get_visible()
-            else 0
-        )
-        available = max(120, safe_available_h - (nat_pc + nat_aud_hdr + nat_nh + 12))
-
-        aud_nat_h = 0
-        if has_audio_list:
-            aud_w = self.audio_outputs_view.list_box.get_allocated_width()
-            aud_mw = (
-                aud_w
-                if aud_w >= 260
-                else self.audio_outputs_view.scroll.get_max_content_width()
-            )
-            aud_nat_h = self.audio_outputs_view.list_box.get_preferred_height_for_width(aud_mw)[1]
-
-        notif_nat_h = 0
-        if has_notif_list:
-            notif_w = self.notif_view.list_box.get_allocated_width()
-            notif_mw = (
-                notif_w if notif_w >= 260 else self.notif_view.scroll.get_max_content_width()
-            )
-            notif_nat_h = self.notif_view.list_box.get_preferred_height_for_width(notif_mw)[1]
-
-        if has_audio_list and has_notif_list:
-            aud_cap = max(80, min(180, available // 2 if notif_nat_h > 120 else available - 80))
-            target_aud_h = max(1, min(aud_nat_h, aud_cap))
-            notif_cap = max(100, min(300, available - target_aud_h))
-            target_notif_h = max(1, min(notif_nat_h, notif_cap))
-        elif has_audio_list:
-            target_aud_h = max(1, min(aud_nat_h, min(260, available)))
-            target_notif_h = 0
-        else:
-            target_aud_h = 0
-            target_notif_h = max(1, min(notif_nat_h, min(300, available)))
-
-        if has_audio_list:
-            self.audio_outputs_view.scroll.set_min_content_height(0)
-            self.audio_outputs_view.scroll.set_max_content_height(target_aud_h)
-            self.audio_outputs_view.scroll.set_min_content_height(target_aud_h)
-        if has_notif_list:
-            self.notif_view.scroll.set_min_content_height(0)
-            self.notif_view.scroll.set_max_content_height(target_notif_h)
-            self.notif_view.scroll.set_min_content_height(target_notif_h)
+            self.music_popup_view.set_popup_width(min(420, max(280, safe_content_w)))
 
     def on_tick_1s(self) -> None:
         if self.state is None or self.audio_outputs_service is None:
@@ -587,26 +387,10 @@ class CenterModule(WidgetModule):
 
         if self.compact_pill is not None:
             self.compact_pill.update_time()
-        if snap.mode == IslandMode.EXPANDED:
-            self.audio_outputs_service.refresh_active()
-            all_audio_streams = self.audio_outputs_service.get_all_streams()
-            active_audio_streams = self.audio_outputs_service.get_streams()
-            if self.player_view is not None and self.player_view.get_visible() and self.mpris_service is not None:
-                st = self.mpris_service.refresh_position()
-                self.player_view.refresh(
-                    st,
-                    audio_stream=self._audio_stream_for_mpris(st, all_audio_streams),
-                )
-            if self.mpd_view is not None and self.mpd_view.get_visible() and self.mpd_service is not None:
-                st = self.mpd_service.refresh_position()
-                self.mpd_view.refresh(
-                    st,
-                    audio_stream=self._audio_stream_for_mpd(st, all_audio_streams),
-                )
-            if self.audio_outputs_view is not None:
-                self.audio_outputs_view.refresh(active_audio_streams)
-            if self.notif_view is not None and self.notif_service is not None and self.notif_service.history:
-                self.notif_view.refresh(self.notif_service.history)
+
+    def close_popups(self) -> None:
+        if self.state is not None:
+            self.state.close_popups()
 
     # ------------------------------------------------------------------
     # Provider helpers & media/notification actions
@@ -670,62 +454,9 @@ class CenterModule(WidgetModule):
         if stream is not None:
             self.audio_outputs_service.set_volume(stream.stream_id, pct)
 
-    def sync_expanded_sections(self) -> None:
-        if (
-            not self._services_ready
-            or self.mpris_service is None
-            or self.mpd_service is None
-            or self.audio_outputs_service is None
-            or self.notif_service is None
-            or self.player_view is None
-            or self.mpd_view is None
-            or self.notif_view is None
-            or self.audio_outputs_view is None
-            or self.mpd_divider is None
-            or self.section_divider is None
-            or self.audio_divider is None
-        ):
-            return
-        mpris_state = self.mpris_service.get_state()
-        mpd_state = self.mpd_service.get_state()
-        all_audio_streams = self.audio_outputs_service.get_all_streams()
-        active_audio_streams = self.audio_outputs_service.get_streams()
-        has_audio = bool(active_audio_streams)
-        has_notifs = bool(self.notif_service.history)
-
-        self.player_view.refresh(
-            mpris_state,
-            audio_stream=self._audio_stream_for_mpris(mpris_state, all_audio_streams),
-        )
-        self.mpd_view.refresh(
-            mpd_state,
-            audio_stream=self._audio_stream_for_mpd(mpd_state, all_audio_streams),
-        )
-        self.notif_view.refresh(self.notif_service.history)
-        self.audio_outputs_view.refresh(active_audio_streams)
-
-        show_mpd = mpd_state.active
-        show_mpris = mpris_state.has_player or (not show_mpd and not has_audio and not has_notifs)
-
-        if self.play_controls_view is not None:
-            self.play_controls_view.sync_visibility(show_mpris=show_mpris, show_mpd=show_mpd)
-        else:
-            self.player_view.set_visible(show_mpris)
-            self.mpd_view.set_visible(show_mpd)
-            self.mpd_divider.set_visible(show_mpris and show_mpd)
-        self.section_divider.set_visible(has_notifs and (show_mpris or show_mpd))
-        self.audio_divider.set_visible(has_audio and (show_mpris or show_mpd or has_notifs))
-
-        if self.state is not None and self.state.mode == IslandMode.EXPANDED and self._ctx is not None:
-            self._ctx.schedule_size_sync()
-
-    def _on_expanded_section_collapsed_changed(self) -> None:
-        self.sync_expanded_sections()
-        if self.state is not None and self.state.mode == IslandMode.EXPANDED and self._ctx is not None:
-            self._ctx.schedule_size_sync()
-
     def _on_audio_outputs_changed(self, _streams: tuple[AudioOutputStream, ...]) -> None:
-        self.sync_expanded_sections()
+        if self._on_audio_outputs_changed_cb is not None:
+            self._on_audio_outputs_changed_cb()
 
     def _focus_mpris_player_window(self) -> None:
         if self.mpris_service is None or self._ctx is None:
@@ -741,31 +472,15 @@ class CenterModule(WidgetModule):
             title=st.title,
         )
 
-    def _can_focus_audio_stream(self, stream: AudioOutputStream) -> bool:
-        if self._ctx is None:
-            return False
-        return self._ctx.niri.can_focus_player_window(
-            app_name=stream.name,
-            desktop_entry=stream.application_id,
-            title=stream.description,
-        )
-
-    def _focus_audio_stream_window(self, stream: AudioOutputStream) -> None:
-        if self._ctx is None:
-            return
-        self._ctx.niri.focus_player_window(
-            app_name=stream.name,
-            desktop_entry=stream.application_id,
-            title=stream.description,
-        )
-
     def _on_new_notification(self, record: NotificationRecord) -> None:
-        self.sync_expanded_sections()
+        if self._on_notifications_changed_cb is not None:
+            self._on_notifications_changed_cb()
         if self.notif_service is not None and self.state is not None and self.notif_service.should_popup():
             self.state.trigger_event("notification", {"record": record})
 
     def _refresh_notifications_view(self) -> None:
-        self.sync_expanded_sections()
+        if self._on_notifications_changed_cb is not None:
+            self._on_notifications_changed_cb()
 
     def _dismiss_popup_notification(self, local_id: int) -> None:
         if self.notif_service is not None:
@@ -792,18 +507,22 @@ class CenterModule(WidgetModule):
         )
 
     def _on_notification_clicked_to_expand(self) -> None:
-        if self.state is None or self._ctx is None:
-            return
-        self.state.expand_from_notification()
-        if self.state.mode == IslandMode.EXPANDED:
-            self._ctx.present_and_focus(False)
+        if self.state is not None:
+            self.state.close_popups()
+        if self._on_open_notifications is not None:
+            self._on_open_notifications()
 
     def _on_music_clicked_to_expand(self) -> None:
-        if self.state is None or self._ctx is None:
-            return
-        self.state.expand_from_music()
-        if self.state.mode == IslandMode.EXPANDED:
-            self._ctx.present_and_focus(False)
+        if self.state is not None:
+            self.state.close_popups()
+        if self._on_open_audio_visual is not None:
+            self._on_open_audio_visual()
+
+    def _on_bar_clicked_to_expand(self) -> None:
+        if self.state is not None:
+            self.state.close_popups()
+        if self._on_open_audio_visual is not None:
+            self._on_open_audio_visual()
 
     def dismiss_from_action(self) -> None:
         if self.state is None or self.notif_service is None:
@@ -829,8 +548,8 @@ class CenterModule(WidgetModule):
         rec = self.notif_service.restore_last()
         if rec is None:
             return
-        self.sync_expanded_sections()
-        if self.state.mode != IslandMode.EXPANDED and not self.notif_service.should_popup():
+        self._refresh_notifications_view()
+        if not self.notif_service.should_popup():
             self.state.trigger_event("notification", {"record": rec})
 
     def _cancel_intentional_music(self) -> None:
@@ -904,7 +623,8 @@ class CenterModule(WidgetModule):
     def on_mpris_state_changed(self, mpris_state: MprisState) -> None:
         if self._services_ready and self.audio_outputs_service is not None:
             self.audio_outputs_service.refresh_active()
-        self.sync_expanded_sections()
+        if self._on_media_changed_cb is not None:
+            self._on_media_changed_cb()
         if self._consume_intentional_music("mpris"):
             if mpris_state.has_player:
                 self._show_music_popup(mpris_state, source="mpris")
@@ -974,7 +694,8 @@ class CenterModule(WidgetModule):
     def on_mpd_state_changed(self, mpd_state: MpdState) -> None:
         if self._services_ready and self.audio_outputs_service is not None:
             self.audio_outputs_service.refresh_active()
-        self.sync_expanded_sections()
+        if self._on_media_changed_cb is not None:
+            self._on_media_changed_cb()
         if self._consume_intentional_music("mpd"):
             if mpd_state.active:
                 self._show_music_popup(mpd_state, source="mpd")
@@ -1000,6 +721,8 @@ class CenterModule(WidgetModule):
             self.compact_pill.update_battery(info)
 
     def _on_volume_changed(self, fb: FeedbackState) -> None:
+        if self._on_volume_changed_cb is not None:
+            self._on_volume_changed_cb(fb.percentage, fb.muted)
         if self.state is not None:
             self.state.trigger_event(
                 "volume",
@@ -1007,6 +730,8 @@ class CenterModule(WidgetModule):
             )
 
     def _on_brightness_changed(self, fb: FeedbackState) -> None:
+        if self._on_brightness_changed_cb is not None:
+            self._on_brightness_changed_cb(fb.percentage)
         if self.state is not None:
             self.state.trigger_event(
                 "brightness",

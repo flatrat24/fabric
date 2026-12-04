@@ -8,22 +8,23 @@ from fabric.widgets.box import Box
 from fabric.widgets.revealer import Revealer
 
 from ..services.battery import BatteryInfo
-from .helpers import make_label
+from .elements import UIText
 
 
 class CompactPill(Box):
     """Top-most island bar (time + optional battery; reveals date prefix when expanded)."""
 
-    def __init__(self, *, reduced_motion: bool = False, transition_ms: int = 250):
+    def __init__(self, *, reduced_motion: bool = False, transition_ms: int = 250, orientation: str = "h"):
+        ori = "v" if orientation == "v" else "h"
         super().__init__(
             name="compact-pill",
-            orientation="h",
+            orientation=ori,
             spacing=0,
             h_align="center",
             v_align="center",
         )
         self._transition_ms = 0 if reduced_motion else transition_ms
-        self.date_label = make_label(
+        self.date_label = UIText(
             time.strftime("%A, %x"),
             name="compact-date",
             css_class="compact-date",
@@ -31,16 +32,16 @@ class CompactPill(Box):
             max_chars=24,
             xalign=0.5,
         )
-        self.date_sep = make_label("•", name="compact-date-sep", css_class="compact-sep", xalign=0.5)
+        self.date_sep = UIText("•", name="compact-date-sep", css_class="compact-sep", xalign=0.5)
         self.date_row = Box(
-            orientation="h",
+            orientation=ori,
             spacing=0,
             h_align="center",
             v_align="center",
             children=[self.date_label, self.date_sep],
         )
         self.date_revealer = Revealer(
-            transition_type="none" if reduced_motion else "slide-right",
+            transition_type="none" if reduced_motion else ("slide-down" if ori == "v" else "slide-right"),
             transition_duration=self._transition_ms,
             child_revealed=False,
             child=self.date_row,
@@ -48,19 +49,17 @@ class CompactPill(Box):
         self.date_revealer.set_no_show_all(True)
         self.date_revealer.connect("notify::child-revealed", self._on_date_settled)
 
-        self.time_label = make_label(
+        self.time_label = UIText(
             time.strftime("%X"),
             name="compact-time",
-            css_class="tabular",
             tabular=True,
             xalign=0.5,
         )
-        self.sep_label = make_label("•", name="compact-sep", css_class="compact-sep", xalign=0.5)
+        self.sep_label = UIText("•", name="compact-sep", css_class="compact-sep", xalign=0.5)
         self.sep_label.set_no_show_all(True)
-        self.battery_label = make_label(
+        self.battery_label = UIText(
             "",
             name="compact-battery",
-            css_class="tabular",
             tabular=True,
             xalign=0.5,
         )

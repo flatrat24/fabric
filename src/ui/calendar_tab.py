@@ -14,8 +14,6 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from fabric.widgets.box import Box
-from fabric.widgets.button import Button
-from fabric.widgets.scrolledwindow import ScrolledWindow
 
 from ..services.calendar import (
     CalendarEvent,
@@ -23,78 +21,27 @@ from ..services.calendar import (
     CalendarSnapshot,
     week_monday_for,
 )
-from .helpers import CenteredButton, CenteredLabel, clear_box, make_label, set_accessible_name
+from .elements import (
+    ColorDot,
+    UIButton,
+    UICard,
+    UIDivider,
+    UIPill,
+    UIScrollArea,
+    UIText,
+    clear_container,
+    parse_hex_rgb,
+    set_accessible_name,
+)
 from .module_base import ModePresentation, ModuleContext
-from .modules import _enable_native_smooth_scroll
 from .shell import EdgeWidgetModule
 
 WEEKDAY_LABELS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
 
-
-def _parse_hex_rgb(hex_color: str) -> tuple[float, float, float]:
-    cleaned = (hex_color or "#408FF4").strip().lstrip("#")
-    if len(cleaned) != 6:
-        return (0.25, 0.56, 0.96)
-    try:
-        r = int(cleaned[0:2], 16) / 255.0
-        g = int(cleaned[2:4], 16) / 255.0
-        b = int(cleaned[4:6], 16) / 255.0
-        return (r, g, b)
-    except ValueError:
-        return (0.25, 0.56, 0.96)
+_ColorDot = ColorDot
 
 
-class _ColorDot(Gtk.DrawingArea):
-    """Crisp anti-aliased colored dot for preview rows, tags, and legend items."""
-
-    def __init__(self, hex_color: str, *, diameter: int = 8):
-        super().__init__()
-        self._rgb = _parse_hex_rgb(hex_color)
-        self._diameter = max(4, int(diameter))
-        self.set_size_request(self._diameter + 2, self._diameter + 2)
-        self.set_valign(Gtk.Align.CENTER)
-        self.set_halign(Gtk.Align.CENTER)
-        self.connect("draw", self._on_draw)
-
-    def _on_draw(self, _widget, cr: cairo.Context) -> bool:
-        alloc = self.get_allocation()
-        cx = alloc.width * 0.5
-        cy = alloc.height * 0.5
-        rad = min(alloc.width, alloc.height, float(self._diameter)) * 0.5
-        cr.set_source_rgb(*self._rgb)
-        cr.arc(cx, cy, max(1.5, rad), 0.0, 2.0 * math.pi)
-        cr.fill()
-        return False
-
-
-class _ColorAccentBar(Gtk.DrawingArea):
-    """Vertical rounded color stripe indicating the event's calendar category."""
-
-    def __init__(self, hex_color: str, *, width: int = 4):
-        super().__init__()
-        self._rgb = _parse_hex_rgb(hex_color)
-        self.set_size_request(width, 18)
-        self.set_vexpand(True)
-        self.connect("draw", self._on_draw)
-
-    def _on_draw(self, _widget, cr: cairo.Context) -> bool:
-        alloc = self.get_allocation()
-        w = float(alloc.width)
-        h = float(alloc.height)
-        if w <= 0 or h <= 0:
-            return False
-        r = min(w * 0.5, 2.5)
-        cr.set_source_rgb(*self._rgb)
-        cr.arc(w - r, r, r, -0.5 * math.pi, 0.0)
-        cr.arc(w - r, h - r, r, 0.0, 0.5 * math.pi)
-        cr.arc(r, h - r, r, 0.5 * math.pi, math.pi)
-        cr.arc(r, r, r, math.pi, 1.5 * math.pi)
-        cr.close_path()
-        cr.fill()
-        return False
-
-
-class CalendarDayButton(Button):
+class CalendarDayButton(UIButton):
     """Day cell button drawing Cairo indicator dots directly so 100% of its surface is clickable."""
 
     def __init__(
@@ -103,35 +50,60 @@ class CalendarDayButton(Button):
         dot_colors: tuple[str, ...],
         *,
         style_classes: list[str],
-        on_clicked: Callable[[], None],
+        on_clicked: Callable[[date], None],
     ):
         self._day = day
+        self._on_click_day = on_clicked
         self._dot_rgbs: tuple[tuple[float, float, float], ...] = tuple(
-            _parse_hex_rgb(c) for c in dot_colors[:4]
+            parse_hex_rgb(c) for c in dot_colors[:4]
         )
-        self._num_lbl = CenteredLabel(f"{day.day:02d}", center_vertical=True)
-        self._num_lbl.get_style_context().add_class("cal-day-num")
-        self._num_lbl.get_style_context().add_class("tabular")
+        self._num_lbl = UIText(
+            f"{day.day:02d}",
+            css_class="cal-day-num",
+            tabular=True,
+            center_ink=True,
+            center_vertical=True,
+        )
         self._num_lbl.set_margin_bottom(6)
         super().__init__(
+            variant="tile",
             child=self._num_lbl,
             style_classes=style_classes,
+            focusable=True,
             h_align="fill",
             v_align="fill",
-            on_clicked=lambda *_: on_clicked(),
+            on_clicked=lambda *_: self._on_click_day(self._day),
         )
         self.set_size_request(30, 30)
-        self.set_can_focus(True)
-        self.set_focus_on_click(False)
+
+    def set_day(
+        self,
+        day: date,
+        dot_colors: tuple[str, ...],
+        *,
+        style_classes: list[str],
+        tooltip: str,
+    ) -> None:
+        """Recycle this button for a new date in-place without destroying/recreating widgets."""
+        if day != self._day:
+            self._day = day
+            self._num_lbl.set_label(f"{day.day:02d}")
+        self.set_dot_colors(dot_colors)
+        self.set_state_classes(
+            [c for c in style_classes if c != "cal-day-btn"],
+            all_states=("today", "selected", "outside-month", "weekend", "has-events"),
+        )
+        self.set_tooltip_text(tooltip)
+        set_accessible_name(self, tooltip)
 
     def set_dot_colors(self, dot_colors: tuple[str, ...]) -> None:
-        parsed = tuple(_parse_hex_rgb(c) for c in dot_colors[:4])
+        parsed = tuple(parse_hex_rgb(c) for c in dot_colors[:4])
         if parsed != self._dot_rgbs:
             self._dot_rgbs = parsed
             self.queue_draw()
 
     def do_draw(self, cr: cairo.Context) -> bool:
-        Button.do_draw(self, cr)
+        UIButton.do_draw(self, cr)
         if not self._dot_rgbs:
             return False
         alloc = self.get_allocation()
@@ -233,7 +205,7 @@ def format_window_month_title(win_start: date, win_end: date) -> str:
 
 
 class CalendarPreviewView(Box):
-    """Preview view displaying current/next events (enriched inline in header while expanded)."""
+    """Preview/header view always displaying current/next events for the current date & time."""
 
     def __init__(self):
         super().__init__(
@@ -245,20 +217,15 @@ class CalendarPreviewView(Box):
         )
         self._sig: tuple | None = None
         self._expanded: bool = False
-        self._selected_event: CalendarEvent | None = None
         self._last_snap: CalendarSnapshot | None = None
         self.set_size_request(330, -1)
 
-    def set_expanded(self, expanded: bool, *, selected_event: CalendarEvent | None = None) -> None:
-        """Toggle inline header event details when the calendar panel is expanded."""
+    def set_expanded(self, expanded: bool) -> None:
+        """Toggle expanded-header formatting while always displaying current date/time events."""
         exp_flag = bool(expanded)
-        sel_ev = selected_event if exp_flag else None
-        sel_key = _event_key(sel_ev) if sel_ev is not None else None
-        prev_key = _event_key(self._selected_event) if self._selected_event is not None else None
-        if exp_flag == self._expanded and sel_key == prev_key:
+        if exp_flag == self._expanded:
             return
         self._expanded = exp_flag
-        self._selected_event = sel_ev
         if self._last_snap is not None:
             self.refresh(self._last_snap)
 
@@ -285,19 +252,16 @@ class CalendarPreviewView(Box):
         expanded: bool = False,
     ) -> Box:
         row = Box(orientation="h", spacing=6, v_align="center", style_classes=["cal-preview-row"])
-        row.add(_ColorDot(ev.color, diameter=8))
+        row.add(ColorDot(ev.color, diameter=8))
 
         if badge:
-            pill = make_label(badge, css_class="state-pill")
-            if badge_class:
-                pill.get_style_context().add_class(badge_class)
-            row.add(pill)
+            row.add(UIPill(badge, variant=badge_class))
 
         detail = self._format_inline_detail(ev) if expanded else ""
         if detail:
             title_group = Box(orientation="h", spacing=6, v_align="center", h_expand=True)
             title_group.add(
-                make_label(
+                UIText(
                     ev.summary,
                     css_class="cal-preview-title",
                     ellipsize=True,
@@ -305,7 +269,7 @@ class CalendarPreviewView(Box):
                 )
             )
             title_group.add(
-                make_label(
+                UIText(
                     detail,
                     css_class="cal-preview-detail",
                     ellipsize=True,
@@ -314,13 +278,8 @@ class CalendarPreviewView(Box):
                 )
             )
             row.add(title_group)
-
-            cal_tag = Box(orientation="h", spacing=4, v_align="center", style_classes=["cal-tag-pill"])
-            cal_tag.add(_ColorDot(ev.color, diameter=6))
-            cal_tag.add(make_label(ev.calendar, css_class="cal-tag-lbl"))
-            row.add(cal_tag)
         else:
-            title = make_label(
+            title = UIText(
                 ev.summary,
                 css_class="cal-preview-title",
                 ellipsize=True,
@@ -329,7 +288,7 @@ class CalendarPreviewView(Box):
             )
             row.add(title)
 
-        meta = make_label(
+        meta = UIText(
             time_text,
             css_class="cal-preview-meta",
             tabular=True,
@@ -345,35 +304,29 @@ class CalendarPreviewView(Box):
         cur_ev = snap.current_events[0] if snap.current_events else None
         extra_cur = max(0, len(snap.current_events) - 1)
         nxt_ev = snap.next_event
-        sel_ev = self._selected_event if self._expanded else None
-        sel_key = _event_key(sel_ev) if sel_ev is not None else None
-        cur_key = _event_key(cur_ev) if cur_ev is not None else None
-        nxt_key = _event_key(nxt_ev) if nxt_ev is not None else None
-        show_extra_sel = sel_ev is not None and sel_key not in (cur_key, nxt_key)
         sig = (
             snap.now.date(),
             snap.now.hour,
             snap.now.minute,
             self._expanded,
-            sel_key,
             (cur_ev.uid, cur_ev.summary, cur_ev.color, cur_ev.start, cur_ev.end, cur_ev.location, cur_ev.description, extra_cur) if cur_ev else None,
             (nxt_ev.uid, nxt_ev.summary, nxt_ev.color, nxt_ev.start, nxt_ev.end, nxt_ev.location, nxt_ev.description) if nxt_ev else None,
         )
         if sig == self._sig:
             return False
         self._sig = sig
-        clear_box(self)
+        clear_container(self)
 
-        if cur_ev is None and nxt_ev is None and not show_extra_sel:
+        if cur_ev is None and nxt_ev is None:
             header = Box(orientation="h", spacing=6, v_align="center")
             header.add(
-                make_label(
+                UIText(
                     snap.now.strftime("%a, %b %d"),
-                    css_class="panel-title",
+                    role="title",
                     h_expand=True,
                 )
             )
-            header.add(make_label("No upcoming events", css_class="panel-muted", xalign=1.0))
+            header.add(UIText("no active events", role="muted", xalign=1.0))
             self.add(header)
             self.show_all()
             return True
@@ -384,17 +337,17 @@ class CalendarPreviewView(Box):
                 span = f"{span} (+{extra_cur})"
             self.add(
                 self._build_event_row(
-                    badge="NOW",
+                    badge="active",
                     badge_class="online",
                     ev=cur_ev,
                     time_text=span,
                     expanded=self._expanded,
                 )
             )
-        elif not show_extra_sel:
+        else:
             idle_row = Box(orientation="h", spacing=6, v_align="center", style_classes=["cal-preview-row"])
-            idle_row.add(make_label(snap.now.strftime("%a, %b %d"), css_class="panel-header", h_expand=True))
-            idle_row.add(make_label("Free now", css_class="panel-muted", xalign=1.0))
+            idle_row.add(UIText(snap.now.strftime("%a, %b %d"), role="header", h_expand=True))
+            idle_row.add(UIText("no active events", role="muted", xalign=1.0))
             self.add(idle_row)
 
         if nxt_ev is not None:
@@ -410,17 +363,6 @@ class CalendarPreviewView(Box):
                     ev=nxt_ev,
                     time_text=meta_txt,
                     expanded=self._expanded,
-                )
-            )
-
-        if show_extra_sel and sel_ev is not None:
-            self.add(
-                self._build_event_row(
-                    badge=None,
-                    badge_class=None,
-                    ev=sel_ev,
-                    time_text=format_event_time_span(sel_ev, now=snap.now, include_date=True),
-                    expanded=True,
                 )
             )
 
@@ -446,9 +388,10 @@ class CalendarExpandedView(Box):
         *,
         on_shift_weeks: Callable[[int], None],
         on_reset_today: Callable[[], None],
+        on_shift_scroll_center: Callable[[int], None] | None = None,
+        on_set_scroll_center: Callable[[int], None] | None = None,
         on_extend_range: Callable[[int, int], None] | None = None,
         on_layout_changed: Callable[[], None] | None = None,
-        on_selection_changed: Callable[[CalendarEvent | None], None] | None = None,
         max_width: int = 626,
         max_height: int = 360,
     ):
@@ -461,9 +404,10 @@ class CalendarExpandedView(Box):
         )
         self._on_shift_weeks = on_shift_weeks
         self._on_reset_today = on_reset_today
+        self._on_shift_scroll_center = on_shift_scroll_center
+        self._on_set_scroll_center = on_set_scroll_center
         self._on_extend_range = on_extend_range
         self._on_layout_changed = on_layout_changed
-        self._on_selection_changed = on_selection_changed
         self._max_width = max(360, int(max_width))
         self._max_height = max(180, int(max_height))
         self._selected_date: date | None = None
@@ -472,6 +416,7 @@ class CalendarExpandedView(Box):
         self._selected_event: CalendarEvent | None = None
         self._last_snap: CalendarSnapshot | None = None
         self._day_buttons: dict[date, CalendarDayButton] = {}
+        self._grid_slots: list[CalendarDayButton] = []
         self._week_mondays: list[date] = []
         self._default_top_row_idx: int = 0
         self._needs_default_scroll: bool = True
@@ -488,30 +433,30 @@ class CalendarExpandedView(Box):
             v_align="start",
         )
 
-        self.month_label = make_label(
+        self.month_label = UIText(
             "",
             name="calendar-month-title",
-            css_class="panel-title",
+            role="title",
             h_expand=True,
         )
-        self.prev_week_btn = CenteredButton(
+        self.prev_week_btn = UIButton(
             label="‹",
-            style_classes=["action-btn", "compact-ctrl"],
+            variant="compact",
+            accessible_name="Previous week",
             on_clicked=lambda *_: self._scroll_by_weeks(-1),
         )
-        self.today_btn = CenteredButton(
-            label="Today",
-            style_classes=["action-btn", "compact-ctrl"],
+        self.today_btn = UIButton(
+            label="today",
+            variant="compact",
+            accessible_name="Jump to current week",
             on_clicked=lambda *_: self._handle_today_click(),
         )
-        self.next_week_btn = CenteredButton(
+        self.next_week_btn = UIButton(
             label="›",
-            style_classes=["action-btn", "compact-ctrl"],
+            variant="compact",
+            accessible_name="Next week",
             on_clicked=lambda *_: self._scroll_by_weeks(1),
         )
-        set_accessible_name(self.prev_week_btn, "Previous week")
-        set_accessible_name(self.today_btn, "Jump to current week")
-        set_accessible_name(self.next_week_btn, "Next week")
 
         grid_header = Box(
             orientation="h",
@@ -530,7 +475,7 @@ class CalendarExpandedView(Box):
         self.weekday_grid.set_column_homogeneous(True)
         self.weekday_grid.set_column_spacing(self.COL_SPACING)
         for idx, wd in enumerate(WEEKDAY_LABELS):
-            lbl = make_label(wd, css_class="cal-weekday-lbl", xalign=0.5, h_expand=True)
+            lbl = UIText(wd, css_class="cal-weekday-lbl", xalign=0.5, h_expand=True)
             lbl.set_hexpand(True)
             lbl.set_halign(Gtk.Align.FILL)
             if idx >= 5:
@@ -550,41 +495,26 @@ class CalendarExpandedView(Box):
         self.weeks_grid.set_row_spacing(self.ROW_SPACING)
 
         four_week_h = self.VISIBLE_WEEKS * self.ROW_HEIGHT_EST + (self.VISIBLE_WEEKS - 1) * self.ROW_SPACING
-        self.grid_scroll = ScrolledWindow(
+        self.grid_scroll = UIScrollArea(
+            self.weeks_grid,
+            orientation="v",
             name="calendar-grid-scroll",
-            min_content_size=(260, four_week_h),
-            max_content_size=(310, four_week_h),
-            style_classes=["fabric-scroll"],
+            min_width=260,
+            min_height=four_week_h,
+            max_width=310,
+            max_height=four_week_h,
             propagate_width=True,
             propagate_height=False,
-            kinetic_scroll=False,
-            overlay_scroll=False,
-            h_scrollbar_policy="never",
-            v_scrollbar_policy="automatic",
-            child=self.weeks_grid,
         )
-        _enable_native_smooth_scroll(self.grid_scroll, self.weeks_grid)
         vadj = self.grid_scroll.get_vadjustment()
         if vadj is not None:
             vadj.connect("value-changed", self._on_grid_vadj_changed)
         self.grid_pane.add(self.grid_scroll)
 
-        self.legend_box = Box(
-            name="calendar-legend-row",
-            orientation="h",
-            spacing=8,
-            h_align="start",
-            v_align="center",
-        )
-        self.legend_box.set_no_show_all(True)
-        self.legend_box.hide()
-        self.grid_pane.add(self.legend_box)
-
         self.add(self.grid_pane)
 
         # ---- Center Vertical Divider ----
-        self.pane_divider = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
-        self.pane_divider.set_name("calendar-pane-divider")
+        self.pane_divider = UIDivider(orientation="v", name="calendar-pane-divider")
         self.pane_divider.show()
         self.add(self.pane_divider)
 
@@ -597,20 +527,18 @@ class CalendarExpandedView(Box):
             v_align="fill",
         )
 
-        self.events_header_label = make_label(
-            "Upcoming Events",
+        self.events_header_label = UIText(
+            "",
             name="calendar-events-title",
-            css_class="panel-header",
+            role="header",
             h_expand=True,
         )
-        self.clear_filter_btn = CenteredButton(
-            label="Upcoming",
-            style_classes=["action-btn", "compact-ctrl"],
+        self.clear_filter_btn = UIButton(
+            label="upcoming",
+            variant="compact",
+            accessible_name="Show all upcoming events",
             on_clicked=lambda *_: self.select_date(None),
         )
-        self.clear_filter_btn.set_no_show_all(True)
-        self.clear_filter_btn.hide()
-        set_accessible_name(self.clear_filter_btn, "Show all upcoming events")
 
         self.events_header = Box(
             orientation="h",
@@ -618,25 +546,24 @@ class CalendarExpandedView(Box):
             v_align="center",
             children=[self.events_header_label, self.clear_filter_btn],
         )
+        self.events_header.set_no_show_all(True)
+        self.events_header.hide()
         self.events_pane.add(self.events_header)
 
         self.events_list_box = Box(orientation="v", spacing=4)
         self._events_pane_width = self._compute_events_width()
-        self.events_scroll = ScrolledWindow(
+        self.events_scroll = UIScrollArea(
+            self.events_list_box,
+            orientation="v",
             name="calendar-events-scroll",
-            min_content_size=(self._events_pane_width, 120),
-            max_content_size=(self._events_pane_width, 260),
-            style_classes=["fabric-scroll"],
+            min_width=self._events_pane_width,
+            min_height=120,
+            max_width=self._events_pane_width,
+            max_height=260,
             propagate_width=False,
             propagate_height=False,
-            kinetic_scroll=False,
-            overlay_scroll=False,
-            h_scrollbar_policy="never",
-            v_scrollbar_policy="automatic",
-            child=self.events_list_box,
         )
         self.events_scroll.set_size_request(self._events_pane_width, 160)
-        _enable_native_smooth_scroll(self.events_scroll, self.events_list_box)
         self.events_pane.add(self.events_scroll)
         self.add(self.events_pane)
 
@@ -668,7 +595,7 @@ class CalendarExpandedView(Box):
     def _sync_events_height(self, safe_available_h: int | None = None) -> None:
         """Match the right-hand event pane height strictly to the left calendar grid pane."""
         grid_h = max(140, self.grid_pane.get_preferred_height()[1])
-        hdr_h = max(16, self.events_header.get_preferred_height()[1]) + 5
+        hdr_h = (max(16, self.events_header.get_preferred_height()[1]) + 5) if self.events_header.get_visible() else 0
         cap = max(80, grid_h - hdr_h)
         if safe_available_h is not None:
             cap = max(80, min(cap, safe_available_h - hdr_h, self._max_height - hdr_h))
@@ -718,17 +645,24 @@ class CalendarExpandedView(Box):
         target_monday = week_monday_for(target)
         if not self._week_mondays:
             return
-        if target_monday not in self._week_mondays and self._on_extend_range is not None:
-            if target_monday < self._week_mondays[0]:
-                delta_w = ((self._week_mondays[0] - target_monday).days // 7) + 4
+        if target_monday not in self._week_mondays:
+            if self._on_set_scroll_center is not None and self._last_snap is not None:
+                today_monday = week_monday_for(self._last_snap.now.date())
+                center_off = (target_monday - today_monday).days // 7
                 self._extending_range = True
-                self._on_extend_range(delta_w, 0)
+                self._on_set_scroll_center(center_off)
                 self._extending_range = False
-            elif target_monday > self._week_mondays[-1]:
-                delta_w = ((target_monday - self._week_mondays[-1]).days // 7) + 4
-                self._extending_range = True
-                self._on_extend_range(0, delta_w)
-                self._extending_range = False
+            elif self._on_extend_range is not None:
+                if target_monday < self._week_mondays[0]:
+                    delta_w = ((self._week_mondays[0] - target_monday).days // 7) + 4
+                    self._extending_range = True
+                    self._on_extend_range(delta_w, 0)
+                    self._extending_range = False
+                elif target_monday > self._week_mondays[-1]:
+                    delta_w = ((target_monday - self._week_mondays[-1]).days // 7) + 4
+                    self._extending_range = True
+                    self._on_extend_range(0, delta_w)
+                    self._extending_range = False
 
         if target_monday not in self._week_mondays:
             return
@@ -756,17 +690,6 @@ class CalendarExpandedView(Box):
         stride = self._row_stride()
         cur = vadj.get_value()
         upper = max(0.0, vadj.get_upper() - vadj.get_page_size())
-        if delta < 0 and cur <= stride * 0.5 and self._on_extend_range is not None:
-            self._extending_range = True
-            self._on_extend_range(8, 0)
-            self._extending_range = False
-            vadj.set_value(max(0.0, cur + 8 * stride + delta * stride))
-            return
-        if delta > 0 and upper > 0.0 and cur >= upper - stride * 0.5 and self._on_extend_range is not None:
-            self._extending_range = True
-            self._on_extend_range(0, 8)
-            self._extending_range = False
-            upper = max(0.0, vadj.get_upper() - vadj.get_page_size())
         new_y = max(0.0, min(upper, cur + delta * stride)) if upper > 0.0 else max(0.0, cur + delta * stride)
         vadj.set_value(new_y)
         self._on_shift_weeks(delta)
@@ -775,6 +698,32 @@ class CalendarExpandedView(Box):
         if self._needs_default_scroll and vadj.get_upper() > vadj.get_page_size() > 1:
             GLib.idle_add(self._apply_pending_default_scroll)
             return
+        if (
+            not self._extending_range
+            and self._on_shift_scroll_center is not None
+            and vadj.get_upper() > vadj.get_page_size() > 1
+            and len(self._week_mondays) >= 16
+        ):
+            stride = self._row_stride()
+            cur = vadj.get_value()
+            page = vadj.get_page_size()
+            upper = max(0.0, vadj.get_upper() - page)
+            shift_step = 8
+            if cur <= stride * 2.5:
+                self._extending_range = True
+                try:
+                    self._on_shift_scroll_center(-shift_step)
+                    new_upper = max(0.0, vadj.get_upper() - page)
+                    vadj.set_value(min(new_upper, cur + shift_step * stride))
+                finally:
+                    self._extending_range = False
+            elif upper > 0.0 and cur >= upper - stride * 2.5:
+                self._extending_range = True
+                try:
+                    self._on_shift_scroll_center(shift_step)
+                    vadj.set_value(max(0.0, cur - shift_step * stride))
+                finally:
+                    self._extending_range = False
         self._update_visible_week_metadata()
 
     def _apply_pending_default_scroll(self) -> bool:
@@ -798,7 +747,8 @@ class CalendarExpandedView(Box):
         vis_start = self._week_mondays[top_idx]
         vis_end = self._week_mondays[min(len(self._week_mondays) - 1, top_idx + self.VISIBLE_WEEKS - 1)] + timedelta(days=6)
         self.month_label.set_label(format_window_month_title(vis_start, vis_end))
-        at_default = top_idx == self._default_top_row_idx and self._selected_date is None
+        default_top_monday = week_monday_for(self._last_snap.now.date()) - timedelta(weeks=1)
+        at_default = vis_start == default_top_monday and self._selected_date is None
         self.today_btn.set_sensitive(not at_default)
 
     def focus_first(self) -> None:
@@ -827,8 +777,6 @@ class CalendarExpandedView(Box):
         self._needs_default_scroll = True
         self._on_reset_today()
         self.scroll_to_default_week()
-        if self._on_selection_changed is not None:
-            self._on_selection_changed(None)
 
     def clear_selection(self) -> None:
         """Reset any filtered day, focused date, or selected event card."""
@@ -843,11 +791,9 @@ class CalendarExpandedView(Box):
         self._selected_event = None
         if changed and self._last_snap is not None:
             self.refresh(self._last_snap, force=True)
-        if self._on_selection_changed is not None:
-            self._on_selection_changed(None)
 
     def select_event(self, ev: CalendarEvent) -> None:
-        """Highlight a single event card, focus its start day on the grid, and show its details in the header."""
+        """Expand/collapse an event card live and scroll/focus its date on the grid without filtering."""
         key = _event_key(ev)
         if key == self._selected_event_key:
             self._selected_event_key = None
@@ -861,8 +807,6 @@ class CalendarExpandedView(Box):
             self.scroll_to_date(target_day)
         if self._last_snap is not None:
             self.refresh(self._last_snap, force=True)
-            if self._on_selection_changed is not None:
-                self._on_selection_changed(self._selected_event)
             if self._on_layout_changed is not None:
                 self._on_layout_changed()
 
@@ -886,8 +830,6 @@ class CalendarExpandedView(Box):
         self._selected_event = None
         if self._last_snap is not None:
             self.refresh(self._last_snap, force=True)
-            if self._on_selection_changed is not None:
-                self._on_selection_changed(None)
             if self._on_layout_changed is not None:
                 self._on_layout_changed()
 
@@ -921,37 +863,46 @@ class CalendarExpandedView(Box):
                 for m in week_mondays
                 for d in (m + timedelta(days=i) for i in range(7))
             ),
-            tuple(sorted(snap.calendar_colors.items())),
         )
         if grid_sig == self._grid_sig:
             self._update_visible_week_metadata()
             return
 
-        structure_same = (
-            self._grid_sig is not None
-            and self._grid_sig[0] == snap.scroll_start
-            and self._grid_sig[1] == snap.scroll_end
-            and self._grid_sig[2] == today
-        )
         self._grid_sig = grid_sig
+        expected_slots = len(week_mondays) * 7
 
-        if structure_same and len(self._day_buttons) == len(week_mondays) * 7:
-            for d, btn in self._day_buttons.items():
-                day_events = snap.events_by_date.get(d, ())
-                dot_colors = tuple(dict.fromkeys(ev.color for ev in day_events))
-                btn.set_dot_colors(dot_colors)
-                ctx = btn.get_style_context()
-                ctx.remove_class("selected")
-                ctx.remove_class("has-events")
-                if d == self._focused_date:
-                    ctx.add_class("selected")
-                if dot_colors:
-                    ctx.add_class("has-events")
+        # Recycle the existing grid button pool in-place when row count matches (O(1) infinite scroll).
+        if self._grid_slots and len(self._grid_slots) == expected_slots:
+            self._day_buttons.clear()
+            for week_idx, monday in enumerate(week_mondays):
+                for day_idx in range(7):
+                    cur_date = monday + timedelta(days=day_idx)
+                    day_events = snap.events_by_date.get(cur_date, ())
+                    dot_colors = tuple(dict.fromkeys(ev.color for ev in day_events))
+                    classes = ["cal-day-btn"]
+                    if cur_date == today:
+                        classes.append("today")
+                    if cur_date == self._focused_date:
+                        classes.append("selected")
+                    if cur_date.month != focal_month:
+                        classes.append("outside-month")
+                    if cur_date.weekday() >= 5:
+                        classes.append("weekend")
+                    if dot_colors:
+                        classes.append("has-events")
+                    ev_count = len(day_events)
+                    tip = f"{cur_date.strftime('%A, %b %d, %Y')}"
+                    if ev_count:
+                        tip += f" ({ev_count} event{'s' if ev_count != 1 else ''})"
+                    btn = self._grid_slots[week_idx * 7 + day_idx]
+                    btn.set_day(cur_date, dot_colors, style_classes=classes, tooltip=tip)
+                    self._day_buttons[cur_date] = btn
             self._update_visible_week_metadata()
             return
 
-        clear_box(self.weeks_grid)
+        clear_container(self.weeks_grid)
         self._day_buttons.clear()
+        self._grid_slots.clear()
 
         for week_idx, monday in enumerate(week_mondays):
             for day_idx in range(7):
@@ -975,7 +926,7 @@ class CalendarExpandedView(Box):
                     cur_date,
                     dot_colors,
                     style_classes=classes,
-                    on_clicked=lambda d=cur_date: self.select_date(d),
+                    on_clicked=self.select_date,
                 )
                 ev_count = len(day_events)
                 tip = f"{cur_date.strftime('%A, %b %d, %Y')}"
@@ -986,106 +937,89 @@ class CalendarExpandedView(Box):
 
                 self._col_size_groups[day_idx].add_widget(btn)
                 self._day_buttons[cur_date] = btn
+                self._grid_slots.append(btn)
                 self.weeks_grid.attach(btn, day_idx, week_idx, 1, 1)
 
         self.weeks_grid.show_all()
-
-        clear_box(self.legend_box)
-        if snap.calendar_colors:
-            for cal_name, hex_col in sorted(snap.calendar_colors.items(), key=lambda kv: kv[0].lower()):
-                item = Box(orientation="h", spacing=4, v_align="center")
-                item.add(_ColorDot(hex_col, diameter=7))
-                item.add(make_label(cal_name, css_class="cal-legend-lbl"))
-                self.legend_box.add(item)
-            self.legend_box.show_all()
-        else:
-            self.legend_box.hide()
 
         self._sync_grid_viewport_height()
         if self._needs_default_scroll and not self._extending_range:
             GLib.idle_add(self._apply_pending_default_scroll)
         self._update_visible_week_metadata()
 
-    def _build_event_card(self, ev: CalendarEvent, *, now: datetime, show_date: bool) -> Button:
+    def _build_event_card(self, ev: CalendarEvent, *, now: datetime, show_date: bool) -> UICard:
         is_selected = _event_key(ev) == self._selected_event_key
 
-        inner = Box(
-            orientation="h",
-            spacing=8,
-            v_align="fill",
-            h_expand=True,
-        )
-        inner.add(_ColorAccentBar(ev.color, width=4))
-
-        body = Box(orientation="v", spacing=2, h_expand=True)
-        top_row = Box(orientation="h", spacing=6, v_align="center")
-        top_row.add(
-            make_label(
-                ev.summary,
-                css_class="cal-event-summary",
-                ellipsize=True,
-                max_chars=36,
-                h_expand=True,
-            )
-        )
+        pill: UIPill | None = None
         if ev.is_active_at(now):
-            now_pill = make_label("NOW", css_class="state-pill")
-            now_pill.get_style_context().add_class("online")
-            top_row.add(now_pill)
-
-        cal_tag = Box(orientation="h", spacing=4, v_align="center", style_classes=["cal-tag-pill"])
-        cal_tag.add(_ColorDot(ev.color, diameter=6))
-        cal_tag.add(make_label(ev.calendar, css_class="cal-tag-lbl"))
-        top_row.add(cal_tag)
-        body.add(top_row)
+            pill = UIPill("ACTIVE", variant="online")
 
         meta_parts = [
             format_event_time_span(ev, now=now, include_date=show_date, include_duration=True)
         ]
         if ev.location:
             meta_parts.append(f"\uf041 {ev.location}")
-        body.add(
-            make_label(
-                " • ".join(meta_parts),
-                css_class="cal-event-meta",
-                tabular=True,
-                ellipsize=True,
-                max_chars=46,
-            )
+        meta_lbl = UIText(
+            " • ".join(meta_parts),
+            css_class="cal-event-meta",
+            tabular=True,
+            wrap=is_selected,
+            ellipsize=not is_selected,
+            max_chars=46,
         )
-        inner.add(body)
+
+        body_widgets: list[Gtk.Widget] = [meta_lbl]
+        if is_selected and ev.description:
+            body_widgets.append(
+                UIText(
+                    ev.description.strip(),
+                    css_class="cal-event-desc",
+                    wrap=True,
+                    max_chars=44,
+                )
+            )
 
         classes = ["cal-event-card", "cal-event-btn"]
         if is_selected:
             classes.append("focused")
-        card_btn = Button(
-            child=inner,
+
+        card = UICard(
+            variant="info",
+            orientation="v",
+            title=ev.summary,
+            accent_color=ev.color,
+            pill=pill,
+            body=body_widgets,
+            spacing=2,
+            on_click=lambda event_obj=ev: self.select_event(event_obj),
+            on_size_changed=self._on_layout_changed,
             style_classes=classes,
-            h_align="fill",
-            on_clicked=lambda *_, event_obj=ev: self.select_event(event_obj),
+            accessible_name=f"Focus {ev.summary} on {ev.start.strftime('%b %d')}",
         )
-        card_btn.set_can_focus(False)
-        card_btn.set_focus_on_click(False)
-        set_accessible_name(card_btn, f"Focus {ev.summary} on {ev.start.strftime('%b %d')}")
-        return card_btn
+        card.title_label.get_style_context().remove_class("panel-title")
+        card.title_label.get_style_context().add_class("cal-event-summary")
+        card.title_label.set_wrapping(is_selected, ellipsize=not is_selected, max_chars=36)
+        return card
 
     def _rebuild_events_list(self, snap: CalendarSnapshot) -> None:
         if self._selected_date is not None:
             events = snap.events_by_date.get(self._selected_date, ())
             self.events_header_label.set_label(self._selected_date.strftime("%a, %b %d"))
             self.clear_filter_btn.show()
+            self.events_header.show_all()
+            self.events_header.show()
             show_date = False
-            empty_msg = "No events on this day"
+            empty_msg = "no events on this day"
         else:
             events = snap.upcoming_events
-            self.events_header_label.set_label("Upcoming Events")
-            self.clear_filter_btn.hide()
+            self.events_header.hide()
             show_date = True
             empty_msg = (
-                "Calendar directory not found"
+                "calendar directory not found"
                 if not snap.directory_exists
-                else "No upcoming events"
+                else "no upcoming events"
             )
+        self._sync_events_height()
 
         events_sig = (
             self._selected_date,
@@ -1113,26 +1047,18 @@ class CalendarExpandedView(Box):
             return
         self._events_sig = events_sig
 
-        vadj = self.events_scroll.get_vadjustment()
-        saved_y = vadj.get_value() if vadj is not None else 0.0
+        def _rebuild() -> None:
+            clear_container(self.events_list_box)
+            if not events:
+                self.events_list_box.add(UIText(empty_msg, role="muted", xalign=0.0))
+            else:
+                for ev in events:
+                    self.events_list_box.add(
+                        self._build_event_card(ev, now=snap.now, show_date=show_date)
+                    )
+            self.events_list_box.show_all()
 
-        clear_box(self.events_list_box)
-        if not events:
-            self.events_list_box.add(make_label(empty_msg, css_class="panel-muted", xalign=0.0))
-        else:
-            for ev in events:
-                self.events_list_box.add(
-                    self._build_event_card(ev, now=snap.now, show_date=show_date)
-                )
-        self.events_list_box.show_all()
-
-        if vadj is not None and saved_y > 0.0:
-            def _restore_events_scroll() -> bool:
-                upper = max(0.0, vadj.get_upper() - vadj.get_page_size())
-                vadj.set_value(min(saved_y, upper))
-                return False
-
-            GLib.idle_add(_restore_events_scroll)
+        self.events_scroll.preserve_scroll_during(_rebuild)
 
     def refresh(self, snap: CalendarSnapshot, *, force: bool = False) -> bool:
         self._last_snap = snap
@@ -1176,6 +1102,14 @@ class CalendarModule(EdgeWidgetModule):
         if self.provider is not None:
             self.provider.set_week_offset(0)
 
+    def _on_shift_scroll_center(self, delta_weeks: int) -> None:
+        if self.provider is not None:
+            self.provider.shift_scroll_center(delta_weeks)
+
+    def _on_set_scroll_center(self, center_offset: int) -> None:
+        if self.provider is not None:
+            self.provider.set_scroll_center(center_offset)
+
     def _on_extend_range(self, before: int, after: int) -> None:
         if self.provider is not None:
             self.provider.extend_range(before=before, after=after)
@@ -1198,9 +1132,10 @@ class CalendarModule(EdgeWidgetModule):
         self.expanded_view = CalendarExpandedView(
             on_shift_weeks=self._on_shift_weeks,
             on_reset_today=self._on_reset_today,
+            on_shift_scroll_center=self._on_shift_scroll_center,
+            on_set_scroll_center=self._on_set_scroll_center,
             on_extend_range=self._on_extend_range,
             on_layout_changed=ctx.schedule_size_sync,
-            on_selection_changed=self._on_selection_changed,
             max_width=tc.max_expanded_width - 2 * (cfg.expanded_shell_padding_x + cfg.border_width),
             max_height=max(180, tc.max_expanded_height - 90),
         )
@@ -1208,20 +1143,11 @@ class CalendarModule(EdgeWidgetModule):
             self.expanded_view.refresh(self.provider.snapshot())
         return self.expanded_view
 
-    def _on_selection_changed(self, selected_event: CalendarEvent | None) -> None:
-        if self.preview_view is not None:
-            self.preview_view.set_expanded(True, selected_event=selected_event)
-
     def describe_snapshot(self, snapshot: Any, prev_mode: str | None) -> ModePresentation:
         pres = super().describe_snapshot(snapshot, prev_mode)
         mode_val = getattr(getattr(snapshot, "mode", None), "value", "bump")
         if self.preview_view is not None:
-            sel_ev = (
-                self.expanded_view.selected_event
-                if (mode_val == "expanded" and self.expanded_view is not None)
-                else None
-            )
-            self.preview_view.set_expanded(mode_val == "expanded", selected_event=sel_ev)
+            self.preview_view.set_expanded(mode_val == "expanded")
         return ModePresentation(
             stack_child=pres.stack_child,
             expanded=pres.expanded,

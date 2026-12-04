@@ -38,7 +38,6 @@
         fabricLib.pythonEnv
         pkgs.at-spi2-core
         pkgs.cairo
-        pkgs.cinnamon-desktop
         pkgs.gdk-pixbuf
         pkgs.glib.out
         pkgs.gobject-introspection
@@ -46,12 +45,13 @@
         pkgs.gtk3
         pkgs.harfbuzz
         pkgs.pango.out
+        pkgs.pulseaudio
+        pkgs.wl-screenrec
       ];
       shellHook = ''
         export PYTHONPATH="$PWD:$PYTHONPATH"
         export GI_TYPELIB_PATH="${pkgs.lib.makeSearchPath "lib/girepository-1.0" [
           pkgs.at-spi2-core
-          pkgs.cinnamon-desktop
           pkgs.gdk-pixbuf
           pkgs.glib.out
           pkgs.gobject-introspection
@@ -62,7 +62,6 @@
         ]}"
         export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [
           pkgs.cairo
-          pkgs.cinnamon-desktop
           pkgs.gdk-pixbuf
           pkgs.glib.out
           pkgs.gtk-layer-shell

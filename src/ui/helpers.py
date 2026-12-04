@@ -9,75 +9,20 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-gi.require_version("GdkPixbuf", "2.0")
-gi.require_version("Gio", "2.0")
-gi.require_version("Pango", "1.0")
-from gi.repository import Gdk, GdkPixbuf, Gio, Gtk, Pango
+from gi.repository import Gdk, Gtk
 
 from fabric.widgets.box import Box
-from fabric.widgets.button import Button
 from fabric.widgets.image import Image
-from fabric.widgets.label import Label
 
-
-class CenteredLabel(Label):
-    """Label that centers its rendered glyph ink bounds inside its allocation."""
-
-    def __init__(self, text: str = "", *, center_vertical: bool = True, **kwargs):
-        super().__init__(label=text, **kwargs)
-        self._center_vertical = center_vertical
-
-    def do_get_preferred_width(self) -> tuple[int, int]:
-        min_w, nat_w = Label.do_get_preferred_width(self)
-        layout = self.get_layout()
-        if layout is not None:
-            ink, _log = layout.get_pixel_extents()
-            min_w = max(min_w, ink.width)
-            nat_w = max(nat_w, ink.width)
-        return min_w, nat_w
-
-    def do_get_preferred_height(self) -> tuple[int, int]:
-        min_h, nat_h = Label.do_get_preferred_height(self)
-        layout = self.get_layout()
-        if layout is not None:
-            ink, _log = layout.get_pixel_extents()
-            min_h = max(min_h, ink.height)
-            nat_h = max(nat_h, ink.height)
-        return min_h, nat_h
-
-    def do_draw(self, cr: cairo.Context) -> bool:
-        layout = self.get_layout()
-        if layout is None:
-            return Label.do_draw(self, cr)
-        alloc = self.get_allocation()
-        ink, log = layout.get_pixel_extents()
-        if ink.width <= 0 or ink.height <= 0:
-            return Label.do_draw(self, cr)
-        x = (alloc.width - ink.width) * 0.5 - ink.x
-        y = (
-            (alloc.height - ink.height) * 0.5 - ink.y
-            if self._center_vertical
-            else (alloc.height - log.height) * 0.5 - log.y
-        )
-        Gtk.render_layout(self.get_style_context(), cr, x, y, layout)
-        return False
-
-
-class CenteredButton(Button):
-    """Fabric Button whose label ink bounds are centered inside the button."""
-
-    def __init__(self, label: str = "", *, center_vertical: bool = True, **kwargs):
-        self._centered_label = CenteredLabel(label, center_vertical=center_vertical)
-        super().__init__(child=self._centered_label, **kwargs)
-        self.set_focus_on_click(False)
-
-    def set_label(self, label: str) -> None:
-        """Update the centered label without replacing the child widget."""
-        self._centered_label.set_label(label)
-
-    def get_label(self) -> str:
-        """Return the current button label text."""
-        return self._centered_label.get_label()
+from .elements.containers import clear_container
+from .elements.primitives import (
+    CenteredButton,
+    CenteredLabel,
+    UIText,
+    apply_tabular_numerals,
+    resolve_app_pixbuf,
+    set_accessible_name,
+)
 
 
 class ConstrainedBox(Box):
@@ -104,6 +49,7 @@ class SmoothAxisClip(Gtk.Bin):
         self._axis = axis if axis in ("width", "height") else "width"
         self._align = align if align in ("start", "center", "end") else "center"
         self._size_cap: int | None = None
+        self._alt_cap: int | None = None
         self.add(child)
 
     def set_axis(self, axis: str, *, align: str | None = None) -> None:
@@ -121,6 +67,13 @@ class SmoothAxisClip(Gtk.Bin):
             self._size_cap = new_cap
             self.queue_resize()
 
+    def set_alt_cap(self, size: int | None) -> None:
+        """Set animated orthogonal-axis cap in pixels, or None to use child's natural size."""
+        new_cap = max(0, int(size)) if size is not None else None
+        if new_cap != self._alt_cap:
+            self._alt_cap = new_cap
+            self.queue_resize()
+
     def set_width_cap(self, width: int | None) -> None:
         """Compatibility alias for width-axis size cap."""
         self.set_size_cap(width)
@@ -128,6 +81,10 @@ class SmoothAxisClip(Gtk.Bin):
     @property
     def size_cap(self) -> int | None:
         return self._size_cap
+
+    @property
+    def alt_cap(self) -> int | None:
+        return self._alt_cap
 
     def _aligned_offset(self, container: int, child: int) -> int:
         if self._align == "start":
@@ -144,6 +101,9 @@ class SmoothAxisClip(Gtk.Bin):
         if self._axis == "width" and self._size_cap is not None:
             cap = max(0, self._size_cap)
             return (cap, cap)
+        if self._axis == "height" and self._alt_cap is not None:
+            cap = max(0, self._alt_cap)
+            return (cap, cap)
         return (mn, nat)
 
     def do_get_preferred_height(self) -> tuple[int, int]:
@@ -156,6 +116,9 @@ class SmoothAxisClip(Gtk.Bin):
                 cap = max(0, self._size_cap)
                 return (cap, cap)
             return (mn, nat)
+        if self._alt_cap is not None:
+            cap = max(0, self._alt_cap)
+            return (cap, cap)
         _mn, nat = ch.get_preferred_width()
         return ch.get_preferred_height_for_width(max(nat, self._size_cap or 0))
 
@@ -169,6 +132,9 @@ class SmoothAxisClip(Gtk.Bin):
                 cap = max(0, self._size_cap)
                 return (cap, cap)
             return (mn, nat)
+        if self._alt_cap is not None:
+            cap = max(0, self._alt_cap)
+            return (cap, cap)
         if self._size_cap is None:
             return ch.get_preferred_height_for_width(width)
         _mn, nat = ch.get_preferred_width()
@@ -179,24 +145,25 @@ class SmoothAxisClip(Gtk.Bin):
         ch = self.get_child()
         if ch is not None and ch.get_visible():
             ca = Gdk.Rectangle()
-            if self._size_cap is None:
+            if self._size_cap is None and self._alt_cap is None:
                 ca.x = alloc.x
                 ca.y = alloc.y
                 ca.width = alloc.width
-                ca.height = alloc.height
-            elif self._axis == "width":
-                _mn, nat_w = ch.get_preferred_width()
-                cw = max(alloc.width, nat_w)
-                ca.x = alloc.x + self._aligned_offset(alloc.width, cw)
-                ca.y = alloc.y
-                ca.width = cw
                 ca.height = alloc.height
             else:
-                _mn, nat_h = ch.get_preferred_height_for_width(max(1, alloc.width))
-                ch_h = max(alloc.height, nat_h)
-                ca.x = alloc.x
-                ca.y = alloc.y + self._aligned_offset(alloc.height, ch_h)
-                ca.width = alloc.width
+                _mn_w, nat_w = ch.get_preferred_width()
+                cap_w_active = (self._axis == "width" and self._size_cap is not None) or (
+                    self._axis == "height" and self._alt_cap is not None
+                )
+                cw = max(alloc.width, nat_w) if cap_w_active else alloc.width
+                _mn_h, nat_h = ch.get_preferred_height_for_width(max(1, cw))
+                cap_h_active = (self._axis == "height" and self._size_cap is not None) or (
+                    self._axis == "width" and self._alt_cap is not None
+                )
+                ch_h = max(alloc.height, nat_h) if cap_h_active else alloc.height
+                ca.x = alloc.x + (self._aligned_offset(alloc.width, cw) if cw != alloc.width else 0)
+                ca.y = alloc.y + (self._aligned_offset(alloc.height, ch_h) if ch_h != alloc.height else 0)
+                ca.width = cw
                 ca.height = ch_h
             ch.size_allocate(ca)
 
@@ -596,16 +563,6 @@ class IslandShellBox(ConstrainedBox):
         return False
 
 
-def apply_tabular_numerals(label: Gtk.Label) -> None:
-    """Apply OpenType tabular-nums (`tnum=1`) to prevent layout jitter on numeric updates."""
-    try:
-        attrs = label.get_attributes() or Pango.AttrList()
-        attrs.insert(Pango.attr_font_features_new("tnum=1"))
-        label.set_attributes(attrs)
-    except Exception:
-        pass
-
-
 def make_label(
     text: str = "",
     *,
@@ -617,116 +574,29 @@ def make_label(
     tabular: bool = False,
     xalign: float = 0.0,
     h_expand: bool = False,
-) -> Label:
-    """Create a configured Fabric Label with optional wrapping, ellipsizing, and tabular numerals."""
-    lbl = Label(label=text, name=name, h_expand=h_expand)
-    if css_class:
-        lbl.get_style_context().add_class(css_class)
-    if wrap:
-        lbl.set_line_wrap(True)
-        lbl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        lbl.set_max_width_chars(max_chars)
-    elif ellipsize:
-        lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        lbl.set_max_width_chars(max_chars)
-    lbl.set_xalign(xalign)
-    if tabular:
-        apply_tabular_numerals(lbl)
-    return lbl
-
-
-def set_accessible_name(widget: Gtk.Widget, name: str) -> None:
-    """Assign an accessible name to icon-only or interactive controls."""
-    try:
-        atk_obj = widget.get_accessible()
-        if atk_obj is not None:
-            atk_obj.set_name(name)
-    except Exception:
-        pass
+) -> UIText:
+    """Create a configured `UIText` label with optional wrapping, ellipsizing, and tabular numerals."""
+    return UIText(
+        text,
+        name=name,
+        css_class=css_class,
+        wrap=wrap,
+        max_chars=max_chars,
+        ellipsize=ellipsize,
+        tabular=tabular,
+        xalign=xalign,
+        h_expand=h_expand,
+    )
 
 
 def clear_box(box: Gtk.Container) -> None:
     """Remove all children from a GTK container."""
-    for child in list(box.get_children()):
-        box.remove(child)
-
-
-_APP_ICON_CACHE: dict[tuple[str, int], GdkPixbuf.Pixbuf | None] = {}
-
-
-def _resolve_app_pixbuf(app_id: str, size: int) -> GdkPixbuf.Pixbuf | None:
-    key = ((app_id or "").strip().lower(), int(size))
-    if key in _APP_ICON_CACHE:
-        return _APP_ICON_CACHE[key]
-
-    theme = Gtk.IconTheme.get_default()
-    pb: GdkPixbuf.Pixbuf | None = None
-    raw = (app_id or "").strip()
-
-    if theme is not None and raw:
-        candidates = [raw, raw.lower()]
-        if "." in raw:
-            candidates.append(raw.rsplit(".", 1)[-1].lower())
-        if raw.endswith(".desktop"):
-            candidates.append(raw[:-8].lower())
-
-        for name in candidates:
-            if name and theme.has_icon(name):
-                try:
-                    pb = theme.load_icon(name, size, Gtk.IconLookupFlags.FORCE_SIZE)
-                    if pb is not None:
-                        break
-                except Exception:
-                    pass
-
-        if pb is None:
-            for desktop_name in (raw if raw.endswith(".desktop") else f"{raw}.desktop", f"{raw.lower()}.desktop"):
-                try:
-                    app_info = Gio.DesktopAppInfo.new(desktop_name)
-                    if app_info is not None and (gicon := app_info.get_icon()) is not None:
-                        info = theme.lookup_by_gicon(gicon, size, Gtk.IconLookupFlags.FORCE_SIZE)
-                        if info is not None:
-                            pb = info.load_icon()
-                            if pb is not None:
-                                break
-                except Exception:
-                    pass
-
-        if pb is None:
-            try:
-                matches = Gio.DesktopAppInfo.search(raw)
-                for group in matches:
-                    if not group:
-                        continue
-                    app_info = Gio.DesktopAppInfo.new(group[0])
-                    if app_info is not None and (gicon := app_info.get_icon()) is not None:
-                        info = theme.lookup_by_gicon(gicon, size, Gtk.IconLookupFlags.FORCE_SIZE)
-                        if info is not None:
-                            pb = info.load_icon()
-                            if pb is not None:
-                                break
-                    if pb is not None:
-                        break
-            except Exception:
-                pass
-
-    if pb is None and theme is not None:
-        for fallback in ("application-x-executable", "window", "utilities-terminal"):
-            if theme.has_icon(fallback):
-                try:
-                    pb = theme.load_icon(fallback, size, Gtk.IconLookupFlags.FORCE_SIZE)
-                    if pb is not None:
-                        break
-                except Exception:
-                    pass
-
-    _APP_ICON_CACHE[key] = pb
-    return pb
+    clear_container(box)
 
 
 def load_app_icon(app_id: str, size: int = 16) -> Gtk.Widget:
     """Return a cached GTK icon widget for `app_id`, falling back to a generic icon/glyph."""
-    pb = _resolve_app_pixbuf(app_id, size)
+    pb = resolve_app_pixbuf(app_id, size)
     if pb is not None:
         return Image(pixbuf=pb)
     # nf-fa-window_maximize (\uf2d0) fallback from BlexMono Nerd Font

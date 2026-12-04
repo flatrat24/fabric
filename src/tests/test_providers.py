@@ -6,7 +6,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.services.audio import find_matching_audio_stream, normalize_audio_streams
+from src.services.audio import (
+    AudioOutputsService,
+    PactlAudioBackend,
+    find_matching_audio_stream,
+    normalize_audio_streams,
+    parse_pactl_mute,
+    parse_pactl_sink_inputs,
+    parse_pactl_volume,
+)
 from src.services.battery import read_battery_from_sysfs
 from src.services.feedback import pick_backlight_device, read_backlight_percentage
 from src.services.mpd import MpdState, detect_mpd_event, find_local_mpd_artwork, parse_mpd_kv
@@ -339,6 +347,130 @@ class ProviderTests(unittest.TestCase):
         self.assertIsNotNone(s_ff)
         self.assertEqual(s_ff.stream_id, 9)
 
+    def test_pactl_parsers_and_outputs_service(self):
+        import json
+
+        self.assertEqual(
+            parse_pactl_volume("Volume: front-left: 26206 /  40% / -23.88 dB,   front-right: 39321 /  60% / -13.00 dB"),
+            50,
+        )
+        self.assertFalse(parse_pactl_mute("Mute: no"))
+        self.assertTrue(parse_pactl_mute("Mute: yes"))
+
+        sample_json = json.dumps(
+            [
+                {
+                    "index": 1704,
+                    "corked": False,
+                    "mute": False,
+                    "volume": {
+                        "front-left": {"value_percent": "65%"},
+                        "front-right": {"value_percent": "65%"},
+                    },
+                    "properties": {
+                        "media.class": "Stream/Output/Audio",
+                        "application.name": "Firefox",
+                        "media.name": "Clip - YouTube",
+                        "application.process.binary": "firefox",
+                        "object.serial": "1704",
+                    },
+                },
+                {
+                    "index": 74,
+                    "corked": True,
+                    "mute": True,
+                    "volume": {"mono": {"value_percent": "80%"}},
+                    "properties": {
+                        "application.name": "Music Player Daemon",
+                        "media.name": "Track",
+                        "application.icon_name": "mpd",
+                        "object.serial": "74",
+                    },
+                },
+                {
+                    "index": 99,
+                    "corked": False,
+                    "mute": False,
+                    "properties": {"media.role": "event", "application.name": "Bell"},
+                },
+            ]
+        )
+        parsed = parse_pactl_sink_inputs(sample_json)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(
+            [(s.stream_id, s.name, s.description, s.volume, s.muted, s.is_running) for s in parsed],
+            [
+                (1704, "Firefox", "Clip - YouTube", 65, False, True),
+                (74, "Music Player Daemon", "Track", 80, True, False),
+            ],
+        )
+
+        # Verify AudioOutputsService delegates mute/volume via PactlAudioBackend
+        calls: list[list[str]] = []
+        backend = PactlAudioBackend(start_stream=False)
+        backend._pactl = "/usr/bin/pactl"
+
+        def fake_run(args: list[str], *, timeout: float = 0.5):
+            calls.append(args)
+            if args == ["-f", "json", "list", "sink-inputs"]:
+                return sample_json
+            if args == ["get-sink-volume", "@DEFAULT_SINK@"]:
+                return "Volume: front-left: 32768 /  50% / 0 dB"
+            if args == ["get-sink-mute", "@DEFAULT_SINK@"]:
+                return "Mute: no"
+            return ""
+
+        backend._run_pactl = fake_run  # type: ignore[method-assign]
+        self.assertEqual(backend.get_speaker_state(), (50, False))
+        svc = AudioOutputsService(audio=backend)
+        try:
+            self.assertEqual(len(svc.get_all_streams()), 2)
+            svc.toggle_mute(1704)
+            svc.set_volume(1704, 42)
+            self.assertIn(["set-sink-input-mute", "1704", "toggle"], calls)
+            self.assertIn(["set-sink-input-volume", "1704", "42%"], calls)
+        finally:
+            svc.shutdown()
+            backend.shutdown()
+
+    def test_pactl_subscribe_reconnects_after_early_exit(self):
+        import threading
+        from unittest.mock import patch
+
+        backend = PactlAudioBackend(start_stream=False)
+        backend._pactl = "/usr/bin/pactl"
+        attempts = 0
+        speaker_events = threading.Event()
+        backend.subscribe_speaker(lambda _p, _m: speaker_events.set())
+
+        class FakeProc:
+            def __init__(self, lines: list[str]):
+                self.stdout = iter(lines)
+                self._rc = 1 if not lines else None
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+
+            def wait(self, timeout=None):
+                return 0
+
+        def fake_popen(*_args, **_kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return FakeProc([])
+            return FakeProc(["Event 'change' on sink #1\n"])
+
+        backend._schedule_speaker_notify = lambda: speaker_events.set()  # type: ignore[method-assign]
+        with patch("src.services.audio.subprocess.Popen", side_effect=fake_popen):
+            backend._start_subscribe()
+            self.assertTrue(speaker_events.wait(timeout=2.0))
+            self.assertGreaterEqual(attempts, 2)
+        backend.shutdown()
+
     def test_battery_sysfs_and_desktop_missing_battery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -414,6 +546,116 @@ class ProviderTests(unittest.TestCase):
                 str(cover),
             )
             self.assertIsNone(find_local_mpd_artwork("http://stream.example/a.mp3", music_dir=music_dir))
+
+    def test_display_recording_dir_naming_countdown_and_completion(self):
+        import os
+        from unittest.mock import patch
+        from src.config import RecordingConfig
+        from src.services.display import (
+            DisplayService,
+            format_recording_filename,
+            resolve_recordings_dir,
+        )
+        from src.services.niri import NiriIntegration
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dl_dir = Path(tmp) / "MyDownloads"
+            dl_dir.mkdir()
+            user_dirs_cfg = Path(tmp) / "cfg"
+            user_dirs_cfg.mkdir()
+            (user_dirs_cfg / "user-dirs.dirs").write_text(
+                f'XDG_DOWNLOAD_DIR="{dl_dir}"\n', encoding="utf-8"
+            )
+            env_clean = {k: v for k, v in os.environ.items() if k != "XDG_DOWNLOAD_DIR"}
+            env_clean["XDG_CONFIG_HOME"] = str(user_dirs_cfg)
+            with patch.dict(os.environ, env_clean, clear=True):
+                self.assertEqual(resolve_recordings_dir(None), dl_dir)
+                self.assertEqual(resolve_recordings_dir(str(Path(tmp) / "Custom")), Path(tmp) / "Custom")
+
+            env_xdg = dict(env_clean, XDG_DOWNLOAD_DIR=str(Path(tmp) / "EnvDL"))
+            with patch.dict(os.environ, env_xdg, clear=True):
+                self.assertEqual(resolve_recordings_dir(None), Path(tmp) / "EnvDL")
+
+            fname = format_recording_filename("Recording from %Y-%m-%d %H-%M-%S", "ogv", now=1700000000)
+            self.assertTrue(fname.startswith("Recording from "))
+            self.assertTrue(fname.endswith(".ogv"))
+            self.assertEqual(format_recording_filename("demo", ".mp4", now=1700000000), "demo.mp4")
+
+            snaps = []
+            finished = []
+            rec_cfg = RecordingConfig(
+                directory=str(dl_dir),
+                filename_format="test-rec",
+                extension="ogv",
+                countdown_seconds=3,
+                open_command="vlc",
+            )
+            niri = NiriIntegration()
+            svc = DisplayService(
+                niri,
+                recording_config=rec_cfg,
+                on_change=snaps.append,
+                on_recording_finished=finished.append,
+            )
+
+            class FakeProc:
+                def __init__(self):
+                    self.rc = None
+
+                def poll(self):
+                    return self.rc
+
+                def send_signal(self, _sig):
+                    self.rc = 0
+
+                def wait(self, timeout=None):
+                    return 0
+
+            with (
+                patch.object(svc, "_recorder_bin", return_value="/usr/bin/wl-screenrec"),
+                patch("src.services.display.GLib.timeout_add_seconds", return_value=99),
+                patch("src.services.display.GLib.source_remove"),
+                patch("src.services.display.subprocess.Popen", return_value=FakeProc()) as popen_mock,
+            ):
+                self.assertTrue(svc.toggle_recording(output_name="DP-1"))
+                self.assertEqual(svc.snapshot().countdown_s, 3)
+                self.assertEqual(svc.snapshot().recording_output, "DP-1")
+                self.assertFalse(svc.snapshot().recording)
+                # Tick 3 -> 2 -> 1 -> start!
+                self.assertTrue(svc._on_countdown_tick())
+                self.assertEqual(svc.snapshot().countdown_s, 2)
+                self.assertTrue(svc._on_countdown_tick())
+                self.assertEqual(svc.snapshot().countdown_s, 1)
+                self.assertFalse(svc._on_countdown_tick())
+                self.assertEqual(svc.snapshot().countdown_s, 0)
+                self.assertTrue(svc.snapshot().recording)
+                self.assertEqual(svc.snapshot().recording_output, "DP-1")
+                cmd = popen_mock.call_args[0][0]
+                self.assertIn(str(dl_dir / "test-rec.ogv"), cmd)
+                self.assertIn("-o", cmd)
+
+                # Stop recording -> finished_recording_path & output & callback fired
+                rec_file = dl_dir / "test-rec.ogv"
+                rec_file.write_bytes(b"ogv-bytes")
+                svc.stop_recording(notify=True)
+                snap_done = svc.snapshot()
+                self.assertFalse(snap_done.recording)
+                self.assertEqual(snap_done.finished_recording_path, str(rec_file))
+                self.assertEqual(snap_done.finished_recording_output, "DP-1")
+                self.assertEqual(finished, [rec_file])
+
+                # Opening recording invokes configured opener program
+                svc.open_finished_recording()
+                self.assertEqual(popen_mock.call_args[0][0], ["vlc", str(rec_file)])
+
+                # Deleting finished recording removes file and clears finished state
+                self.assertTrue(svc.delete_finished_recording())
+                self.assertFalse(rec_file.exists())
+                self.assertIsNone(svc.snapshot().finished_recording_path)
+                self.assertIsNone(svc.snapshot().finished_recording_output)
+
+                svc.dismiss_finished_recording()
+                self.assertIsNone(svc.snapshot().finished_recording_path)
 
 
 if __name__ == "__main__":

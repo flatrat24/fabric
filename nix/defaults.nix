@@ -1,11 +1,28 @@
 rec {
+  durations = {
+    notification = 5.0;
+    music = 3.0;
+    volume = 1.5;
+    brightness = 1.5;
+    compactIdle = 5000;
+  };
+  notificationHistoryLimit = 50;
+  maxPopupNotifications = 4;
+  notificationMode = "auto";
+  suppressPopupsWhenExternalDaemon = true;
+  reducedMotion = null;
+  ellipsizedTextScroll = "always";
+  batteryWarningThreshold = 20;
+  batteryCriticalThreshold = 10;
+
   borderWidth = 3;
   flareRadius = 14;
   bumpWidth = 200;
-  bumpHeight = 5;
+  bumpDepth = 5;
   bumpHoverPadding = 8;
   hoverDelayMs = 120;
   leaveDelayMs = 200;
+  edgeMargin = 12;
 
   compactPaddingY = 6;
   compactPaddingX = 10;
@@ -32,8 +49,6 @@ rec {
   in
     if contentHeight > 10 then contentHeight else 10;
 
-  maxExpandedWidth = 500;
-  marginTop = 0;
   transitionMs = 250;
   shellRadius = 16;
   cardRadius = 10;
@@ -47,16 +62,42 @@ rec {
     marginRight = 0;
     marginBottom = 0;
     marginLeft = 0;
-    bumpWidth = 75;
-    bumpHeight = 5;
-    maxPreviewWidth = 460;
-    maxPreviewHeight = 260;
+    maxPreviewWidth = 480;
+    maxPreviewHeight = 560;
     maxExpandedWidth = 500;
     maxExpandedHeight = 760;
+  };
+
+  notifications = {
+    enabled = true;
+    edge = "top";
+    anchor = "top left";
+    marginTop = 0;
+    marginRight = 0;
+    marginBottom = 0;
+    marginLeft = 360;
+    maxPreviewWidth = 360;
+    maxPreviewHeight = 120;
+    maxExpandedWidth = 480;
+    maxExpandedHeight = 560;
+  };
+
+  audioVisual = {
+    enabled = true;
+    edge = "top";
+    anchor = "top right";
+    marginTop = 0;
+    marginRight = 360;
+    marginBottom = 0;
+    marginLeft = 0;
+    maxPreviewWidth = 360;
+    maxPreviewHeight = 120;
+    maxExpandedWidth = 480;
+    maxExpandedHeight = 640;
     sections = {
       playControls.defaultOpen = true;
-      notifications.defaultOpen = true;
       audioOutputs.defaultOpen = false;
+      visualDisplay.defaultOpen = true;
     };
   };
 
@@ -68,8 +109,6 @@ rec {
     marginRight = 0;
     marginBottom = 0;
     marginLeft = 48;
-    bumpWidth = 75;
-    bumpHeight = 5;
     maxPreviewWidth = 360;
     maxPreviewHeight = 180;
     maxExpandedWidth = 400;
@@ -84,8 +123,6 @@ rec {
     marginRight = 0;
     marginBottom = 0;
     marginLeft = 0;
-    bumpWidth = 5;
-    bumpHeight = 75;
     maxPreviewWidth = 96;
     maxPreviewHeight = 420;
     maxExpandedWidth = 380;
@@ -100,8 +137,6 @@ rec {
     marginRight = 48;
     marginBottom = 0;
     marginLeft = 0;
-    bumpWidth = 75;
-    bumpHeight = 5;
     maxPreviewWidth = 300;
     maxPreviewHeight = 120;
     maxExpandedWidth = 400;
@@ -116,8 +151,6 @@ rec {
     marginRight = 0;
     marginBottom = 0;
     marginLeft = 0;
-    bumpWidth = 5;
-    bumpHeight = 75;
     maxPreviewWidth = 440;
     maxPreviewHeight = 160;
     maxExpandedWidth = 720;
@@ -131,6 +164,16 @@ rec {
     upcomingDays = 30;
     upcomingLimit = 25;
     refreshIntervalSeconds = 60;
+  };
+
+  recording = {
+    directory = null;
+    filenameFormat = "Recording from %Y-%m-%d %H-%M-%S";
+    extension = "ogv";
+    countdownSeconds = 3;
+    openCommand = "xdg-open";
+    notifyOnFinish = true;
+    openDirectoryCommand = "xdg-open";
   };
 
   palette = {

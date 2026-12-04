@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Callable
+
 from ..config import IslandConfig
 from ..services.niri import NiriIntegration
 from ..state import IslandMode, TabCoordinator, TimerScheduler
 from .center_module import CenterModule
-from .shell import GLibTimerScheduler, IslandModuleWindow
+from .shell import IslandModuleWindow
 
 
 class DynamicIslandWindow(IslandModuleWindow):
@@ -19,8 +21,14 @@ class DynamicIslandWindow(IslandModuleWindow):
         niri: NiriIntegration | None = None,
         scheduler: TimerScheduler | None = None,
         coordinator: TabCoordinator | None = None,
+        on_open_notifications: Callable[[], None] | None = None,
+        on_open_audio_visual: Callable[[], None] | None = None,
     ):
-        self.center_module = CenterModule(config)
+        self.center_module = CenterModule(
+            config,
+            on_open_notifications=on_open_notifications,
+            on_open_audio_visual=on_open_audio_visual,
+        )
         super().__init__(
             module=self.center_module,
             config=config,
@@ -30,7 +38,6 @@ class DynamicIslandWindow(IslandModuleWindow):
             coordinator=coordinator,
         )
 
-    # Expose CenterModule views/services & actions for tests and main.py compatibility
     @property
     def compact_pill(self):
         return self.center_module.compact_pill
@@ -46,38 +53,6 @@ class DynamicIslandWindow(IslandModuleWindow):
     @property
     def bar_view(self):
         return self.center_module.bar_view
-
-    @property
-    def player_view(self):
-        return self.center_module.player_view
-
-    @property
-    def play_controls_view(self):
-        return self.center_module.play_controls_view
-
-    @property
-    def mpd_divider(self):
-        return self.center_module.mpd_divider
-
-    @property
-    def mpd_view(self):
-        return self.center_module.mpd_view
-
-    @property
-    def audio_divider(self):
-        return self.center_module.audio_divider
-
-    @property
-    def audio_outputs_view(self):
-        return self.center_module.audio_outputs_view
-
-    @property
-    def section_divider(self):
-        return self.center_module.section_divider
-
-    @property
-    def notif_view(self):
-        return self.center_module.notif_view
 
     @property
     def notif_service(self):
@@ -104,15 +79,8 @@ class DynamicIslandWindow(IslandModuleWindow):
         return self.center_module.audio_outputs_service
 
     @property
-    def expanded_width_clip(self):
-        return self.expanded_clip
-
-    @property
     def _music_popup_source(self):
         return self.center_module._music_popup_source
-
-    def _sync_expanded_sections(self) -> None:
-        self.center_module.sync_expanded_sections()
 
     def _on_mpris_state_changed(self, state) -> None:
         self.center_module.on_mpris_state_changed(state)
@@ -121,18 +89,11 @@ class DynamicIslandWindow(IslandModuleWindow):
         self.center_module.on_mpd_state_changed(state)
 
     def toggle_from_keybind(self) -> None:
-        """Primary keybind (`Mod+XF86Open`): toggles bump <-> compact time pill."""
+        """Primary keybind: toggles bump <-> compact time pill."""
         self.sync_monitor()
         self.state.toggle()
         if self.state.mode == IslandMode.COMPACT:
             self._present_and_focus(False)
-
-    def expand_from_keybind(self) -> None:
-        """Secondary keybind (`Mod+Shift+XF86Open`): opens full expanded menu or shrinks back to bump."""
-        self.sync_monitor()
-        self.state.toggle_expand()
-        if self.state.mode == IslandMode.EXPANDED:
-            self._present_and_focus(True)
 
     def show_from_action(self) -> None:
         """Explicit `preview` CLI/D-Bus action: reveals compact time pill."""
@@ -141,12 +102,8 @@ class DynamicIslandWindow(IslandModuleWindow):
         if self.state.mode == IslandMode.COMPACT:
             self._present_and_focus(False)
 
-    def open_expanded_from_action(self) -> None:
-        """Explicit `expand` CLI/D-Bus action: opens full expanded menu."""
-        self.sync_monitor()
-        self.state.open_expanded()
-        if self.state.mode == IslandMode.EXPANDED:
-            self._present_and_focus(True)
+    def close_popups(self) -> None:
+        self.center_module.close_popups()
 
     def dismiss_from_action(self) -> None:
         self.center_module.dismiss_from_action()

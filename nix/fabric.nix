@@ -40,7 +40,7 @@
     ps.recurring-ical-events
   ]);
 
-  mkTabJson = tab: {
+  mkTabJsonWithGlobals = globals: tab: {
     enabled = tab.enabled;
     edge = tab.edge;
     anchor = tab.anchor;
@@ -48,27 +48,30 @@
     marginRight = tab.marginRight;
     marginBottom = tab.marginBottom;
     marginLeft = tab.marginLeft;
-    bumpWidth = tab.bumpWidth;
-    bumpHeight = tab.bumpHeight;
-    hoverPadding = tab.hoverPadding;
-    hoverDelayMs = tab.hoverDelayMs;
-    leaveDelayMs = tab.leaveDelayMs;
+    bumpWidth = if (tab.bumpWidth or null) != null then tab.bumpWidth else globals.bumpWidth;
+    bumpDepth = if (tab.bumpDepth or null) != null then tab.bumpDepth else globals.bumpDepth;
+    hoverPadding = if (tab.hoverPadding or null) != null then tab.hoverPadding else globals.bumpHoverPadding;
+    hoverDelayMs = if (tab.hoverDelayMs or null) != null then tab.hoverDelayMs else globals.hoverDelayMs;
+    leaveDelayMs = if (tab.leaveDelayMs or null) != null then tab.leaveDelayMs else globals.leaveDelayMs;
     maxPreviewWidth = tab.maxPreviewWidth;
     maxPreviewHeight = tab.maxPreviewHeight;
     maxExpandedWidth = tab.maxExpandedWidth;
     maxExpandedHeight = tab.maxExpandedHeight;
     opacity = tab.opacity or null;
+    edgeMargin = tab.edgeMargin or null;
   };
 
-  mkCenterJson = center: (mkTabJson center) // {
+  mkTabJson = mkTabJsonWithGlobals sharedDefaults;
+
+  mkAudioVisualJsonWithGlobals = globals: av: (mkTabJsonWithGlobals globals av) // {
     sections = {
-      playControls.defaultOpen = center.sections.playControls.defaultOpen;
-      notifications.defaultOpen = center.sections.notifications.defaultOpen;
-      audioOutputs.defaultOpen = center.sections.audioOutputs.defaultOpen;
+      playControls.defaultOpen = av.sections.playControls.defaultOpen;
+      audioOutputs.defaultOpen = av.sections.audioOutputs.defaultOpen;
+      visualDisplay.defaultOpen = av.sections.visualDisplay.defaultOpen;
     };
   };
 
-  mkCalendarJson = cal: (mkTabJson cal) // {
+  mkCalendarJsonWithGlobals = globals: cal: (mkTabJsonWithGlobals globals cal) // {
     directory = cal.directory;
     ignoreHiddenDirs = cal.ignoreHiddenDirs;
     includeDirs = cal.includeDirs;
@@ -80,19 +83,24 @@
     refreshIntervalSeconds = cal.refreshIntervalSeconds;
   };
 
+  mkCalendarJson = mkCalendarJsonWithGlobals sharedDefaults;
+
   mkRenderedCss = {
     palette ? sharedDefaults.palette,
-    colors ? sharedDefaults.colors,
+    colors ? {},
     opacity ? sharedDefaults.opacity,
   }: let
     mergedPalette = sharedDefaults.palette // palette;
-    mergedColors = sharedDefaults.colors // colors;
-    hoverHex = normalizeHex mergedColors.hover;
-    activeHex = normalizeHex mergedColors.active;
-    urgentHex = normalizeHex mergedColors.urgent;
-    infoHex = normalizeHex mergedColors.info;
-    brightnessHex = normalizeHex mergedColors.brightness;
+    resolveColor = key: fallbackToken: let
+      raw = colors.${key} or null;
+    in normalizeHex (if raw != null then raw else mergedPalette.${fallbackToken});
+    hoverHex = resolveColor "hover" "base04";
+    activeHex = resolveColor "active" "base02";
+    urgentHex = resolveColor "urgent" "base01";
+    infoHex = resolveColor "info" "base02";
+    brightnessHex = resolveColor "brightness" "base03";
   in pkgs.replaceVars ../src/style.css.in {
+    bg00 = normalizeHex mergedPalette.bg00;
     bg01 = normalizeHex mergedPalette.bg01;
     bg02 = normalizeHex mergedPalette.bg02;
     bg00_rgb = hexToRgbStr mergedPalette.bg00;
@@ -123,15 +131,7 @@
     btn_radius = toString sharedDefaults.btnRadius;
   };
 
-  defaultTabWithGlobals = tab: tab // {
-    hoverPadding = tab.hoverPadding or sharedDefaults.bumpHoverPadding;
-    hoverDelayMs = tab.hoverDelayMs or sharedDefaults.hoverDelayMs;
-    leaveDelayMs = tab.leaveDelayMs or sharedDefaults.leaveDelayMs;
-  };
-
   mkConfigFromModuleCfg = cfg: {
-    toggleKeybind = cfg.toggleKeybind;
-    expandKeybind = cfg.expandKeybind;
     durations = {
       notification = cfg.durations.notification;
       music = cfg.durations.music;
@@ -144,6 +144,7 @@
     notificationMode = cfg.notificationMode;
     suppressPopupsWhenExternalDaemon = cfg.suppressPopupsWhenExternalDaemon;
     reducedMotion = cfg.reducedMotion;
+    ellipsizedTextScroll = cfg.ellipsizedTextScroll;
     batteryWarningThreshold = cfg.batteryWarningThreshold;
     batteryCriticalThreshold = cfg.batteryCriticalThreshold;
     compactHeight = cfg.compactHeight;
@@ -155,44 +156,47 @@
     buttonPaddingX = cfg.buttonPaddingX;
     cardPadding = cfg.cardPadding;
     cardContainerPadding = cfg.cardContainerPadding;
-    maxExpandedWidth = cfg.maxExpandedWidth;
-    marginTop = cfg.marginTop;
     transitionMs = cfg.transitionMs;
     borderWidth = cfg.borderWidth;
     flareRadius = cfg.flareRadius;
     bumpWidth = cfg.bumpWidth;
-    bumpHeight = cfg.bumpHeight;
+    bumpDepth = cfg.bumpDepth;
     bumpHoverPadding = cfg.bumpHoverPadding;
     hoverDelayMs = cfg.hoverDelayMs;
     leaveDelayMs = cfg.leaveDelayMs;
+    edgeMargin = cfg.edgeMargin;
     opacity = cfg.opacity;
     excludeSelfHost = cfg.excludeSelfHost;
-    center = mkCenterJson cfg.center;
-    columns = mkTabJson cfg.columns;
-    workspaces = mkTabJson cfg.workspaces;
-    services = mkTabJson cfg.services;
-    calendar = mkCalendarJson cfg.calendar;
+    center = mkTabJsonWithGlobals cfg cfg.center;
+    notifications = mkTabJsonWithGlobals cfg cfg.notifications;
+    audioVisual = mkAudioVisualJsonWithGlobals cfg cfg.audioVisual;
+    columns = mkTabJsonWithGlobals cfg cfg.columns;
+    workspaces = mkTabJsonWithGlobals cfg cfg.workspaces;
+    services = mkTabJsonWithGlobals cfg cfg.services;
+    calendar = mkCalendarJsonWithGlobals cfg cfg.calendar;
+    recording = {
+      directory = cfg.recording.directory;
+      filenameFormat = cfg.recording.filenameFormat;
+      extension = cfg.recording.extension;
+      countdownSeconds = cfg.recording.countdownSeconds;
+      openCommand = cfg.recording.openCommand;
+      notifyOnFinish = cfg.recording.notifyOnFinish;
+      openDirectoryCommand = cfg.recording.openDirectoryCommand;
+    };
     palette = cfg.palette;
     remoteHosts = cfg.remoteHosts;
   };
 
   defaultConfigAttr = {
-    toggleKeybind = "Mod+XF86Open";
-    expandKeybind = "Mod+Shift+XF86Open";
-    durations = {
-      notification = 5.0;
-      music = 3.0;
-      volume = 1.5;
-      brightness = 1.5;
-      compactIdle = 5.0;
-    };
-    notificationHistoryLimit = 50;
-    maxPopupNotifications = 4;
-    notificationMode = "auto";
-    suppressPopupsWhenExternalDaemon = true;
-    reducedMotion = null;
-    batteryWarningThreshold = 20;
-    batteryCriticalThreshold = 20;
+    durations = sharedDefaults.durations;
+    notificationHistoryLimit = sharedDefaults.notificationHistoryLimit;
+    maxPopupNotifications = sharedDefaults.maxPopupNotifications;
+    notificationMode = sharedDefaults.notificationMode;
+    suppressPopupsWhenExternalDaemon = sharedDefaults.suppressPopupsWhenExternalDaemon;
+    reducedMotion = sharedDefaults.reducedMotion;
+    ellipsizedTextScroll = sharedDefaults.ellipsizedTextScroll;
+    batteryWarningThreshold = sharedDefaults.batteryWarningThreshold;
+    batteryCriticalThreshold = sharedDefaults.batteryCriticalThreshold;
     compactHeight = sharedDefaults.compactHeight;
     compactPaddingY = sharedDefaults.compactPaddingY;
     compactPaddingX = sharedDefaults.compactPaddingX;
@@ -202,23 +206,25 @@
     buttonPaddingX = sharedDefaults.buttonPaddingX;
     cardPadding = sharedDefaults.cardPadding;
     cardContainerPadding = sharedDefaults.cardContainerPadding;
-    maxExpandedWidth = sharedDefaults.maxExpandedWidth;
-    marginTop = sharedDefaults.marginTop;
     transitionMs = sharedDefaults.transitionMs;
     borderWidth = sharedDefaults.borderWidth;
     flareRadius = sharedDefaults.flareRadius;
     bumpWidth = sharedDefaults.bumpWidth;
-    bumpHeight = sharedDefaults.bumpHeight;
+    bumpDepth = sharedDefaults.bumpDepth;
     bumpHoverPadding = sharedDefaults.bumpHoverPadding;
     hoverDelayMs = sharedDefaults.hoverDelayMs;
     leaveDelayMs = sharedDefaults.leaveDelayMs;
+    edgeMargin = sharedDefaults.edgeMargin;
     opacity = sharedDefaults.opacity;
     excludeSelfHost = sharedDefaults.excludeSelfHost;
-    center = mkCenterJson (defaultTabWithGlobals sharedDefaults.center);
-    columns = mkTabJson (defaultTabWithGlobals sharedDefaults.columns);
-    workspaces = mkTabJson (defaultTabWithGlobals sharedDefaults.workspaces);
-    services = mkTabJson (defaultTabWithGlobals sharedDefaults.services);
-    calendar = mkCalendarJson (defaultTabWithGlobals sharedDefaults.calendar);
+    center = mkTabJsonWithGlobals sharedDefaults sharedDefaults.center;
+    notifications = mkTabJsonWithGlobals sharedDefaults sharedDefaults.notifications;
+    audioVisual = mkAudioVisualJsonWithGlobals sharedDefaults sharedDefaults.audioVisual;
+    columns = mkTabJsonWithGlobals sharedDefaults sharedDefaults.columns;
+    workspaces = mkTabJsonWithGlobals sharedDefaults sharedDefaults.workspaces;
+    services = mkTabJsonWithGlobals sharedDefaults sharedDefaults.services;
+    calendar = mkCalendarJsonWithGlobals sharedDefaults sharedDefaults.calendar;
+    recording = sharedDefaults.recording;
     palette = sharedDefaults.palette;
     remoteHosts = [ ];
   };
@@ -241,21 +247,38 @@ in {
   mkFabric = {
     config ? {},
     palette ? sharedDefaults.palette,
-    colors ? sharedDefaults.colors,
-    pname ? "my-fabric",
+    colors ? {},
+    pname ? "fabricctl",
     version ? "1.0.1",
     doCheck ? true,
   }: let
-    mergedConfig = lib.recursiveUpdate defaultConfigAttr (config // {
+    resolvedGlobals = sharedDefaults // config;
+    tabBase = {
+      center = mkTabJsonWithGlobals resolvedGlobals sharedDefaults.center;
+      notifications = mkTabJsonWithGlobals resolvedGlobals sharedDefaults.notifications;
+      audioVisual = mkAudioVisualJsonWithGlobals resolvedGlobals sharedDefaults.audioVisual;
+      columns = mkTabJsonWithGlobals resolvedGlobals sharedDefaults.columns;
+      workspaces = mkTabJsonWithGlobals resolvedGlobals sharedDefaults.workspaces;
+      services = mkTabJsonWithGlobals resolvedGlobals sharedDefaults.services;
+      calendar = mkCalendarJsonWithGlobals resolvedGlobals sharedDefaults.calendar;
+    };
+    mergedConfig = lib.recursiveUpdate (defaultConfigAttr // tabBase) (config // {
       palette = sharedDefaults.palette // palette // (config.palette or {});
     });
     configJson = mkConfigJson mergedConfig;
     renderedCss = mkRenderedCss {
-      inherit palette colors;
+      inherit
+        palette
+        colors
+        ;
       opacity = mergedConfig.opacity or sharedDefaults.opacity;
     };
   in pkgs.stdenv.mkDerivation {
-    inherit pname version doCheck;
+    inherit
+      pname
+      version
+      doCheck
+      ;
     src = ../src;
 
     nativeBuildInputs = [
@@ -266,7 +289,6 @@ in {
 
     buildInputs = [
       pkgs.cairo
-      pkgs.cinnamon-desktop
       pkgs.gdk-pixbuf
       pkgs.glib
       pkgs.gtk-layer-shell
@@ -287,14 +309,13 @@ in {
       mkdir -p $out/lib/fabric-island $out/bin
       cp -r . $out/lib/fabric-island/src
 
-      makeWrapper ${pythonEnv}/bin/python3 $out/bin/my-fabric \
+      makeWrapper ${pythonEnv}/bin/python3 $out/bin/fabricctl \
         --add-flags "-m src.main" \
         --set-default FABRIC_ISLAND_CSS "${renderedCss}" \
         --set-default FABRIC_ISLAND_CONFIG "${configJson}" \
         --prefix PYTHONPATH : "$out/lib/fabric-island" \
-        --prefix PATH : ${lib.makeBinPath [ pkgs.coreutils pkgs.iproute2 pkgs.iputils pkgs.pipewire pkgs.wireguard-tools ]} \
+        --prefix PATH : ${lib.makeBinPath [ pkgs.coreutils pkgs.iproute2 pkgs.iputils pkgs.pipewire pkgs.pulseaudio pkgs.wireguard-tools pkgs.wl-screenrec pkgs.xdg-utils ]} \
         --prefix GI_TYPELIB_PATH : ${lib.makeSearchPath "lib/girepository-1.0" [
-          pkgs.cinnamon-desktop
           pkgs.gdk-pixbuf
           pkgs.glib
           pkgs.gobject-introspection
@@ -304,7 +325,6 @@ in {
         ]} \
         --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [
           pkgs.cairo
-          pkgs.cinnamon-desktop
           pkgs.gdk-pixbuf
           pkgs.glib
           pkgs.gtk-layer-shell
@@ -318,7 +338,7 @@ in {
       description = "Modular edge-attached Dynamic Island and desktop widgets built on Fabric";
       homepage = "https://codeberg.org/flatrat24/fabric";
       license = lib.licenses.gpl3Plus;
-      mainProgram = "my-fabric";
+      mainProgram = "fabricctl";
       platforms = lib.platforms.linux;
     };
   };

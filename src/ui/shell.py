@@ -26,8 +26,8 @@ from ..state import (
     TabCoordinator,
     TimerScheduler,
 )
+from .elements import BumpElement, ExpandedContainer, PreviewContainer
 from .helpers import (
-    ConstrainedBox,
     IslandShellBox,
     SmoothAxisClip,
     ease_out_cubic,
@@ -41,10 +41,11 @@ ALL_SHELL_CLASSES = (
     "preview",
     "expanded",
     "bar-only",
-    "temp-music",
     "temp-notification",
     "temp-notification-critical",
+    "temp-music",
     "hovered",
+    "focused",
 )
 
 
@@ -104,18 +105,27 @@ def _edge_cross_align(edge: str, tokens: set[str]) -> str:
     return "center"
 
 
+def _is_edge_centered(edge: str, tokens: set[str]) -> bool:
+    if edge in ("left", "right"):
+        return not ({"top", "bottom"} & tokens)
+    return not ({"left", "right"} & tokens)
+
+
+def _layer_anchor_tokens(edge: str, tokens: set[str]) -> set[str]:
+    """Use start-edge anchoring on offset widgets so dynamic centering controls exact offset."""
+    if _is_edge_centered(edge, tokens):
+        return {edge}
+    return {edge, "top"} if edge in ("left", "right") else {edge, "left"}
+
+
 def _shell_alignments(edge: str, tokens: set[str]) -> tuple[str, str]:
     if edge == "left":
-        v = "start" if ("top" in tokens and "bottom" not in tokens) else ("end" if ("bottom" in tokens and "top" not in tokens) else "center")
-        return "start", v
+        return "start", "center"
     if edge == "right":
-        v = "start" if ("top" in tokens and "bottom" not in tokens) else ("end" if ("bottom" in tokens and "top" not in tokens) else "center")
-        return "end", v
+        return "end", "center"
     if edge == "bottom":
-        h = "start" if ("left" in tokens and "right" not in tokens) else ("end" if ("right" in tokens and "left" not in tokens) else "center")
-        return h, "end"
-    h = "start" if ("left" in tokens and "right" not in tokens) else ("end" if ("right" in tokens and "left" not in tokens) else "center")
-    return h, "start"
+        return "center", "end"
+    return "center", "start"
 
 
 def _panel_cross_align(panel_orientation: str, tokens: set[str]) -> str:
@@ -151,6 +161,8 @@ class IslandModuleWindow(WaylandWindow):
         self.tab_config = tab_config
         self._edge = tab_config.edge if tab_config.edge in ("top", "bottom", "left", "right") else "top"
         self._anchor_tokens = _anchor_tokens(tab_config.anchor, self._edge)
+        self._edge_centered = _is_edge_centered(self._edge, self._anchor_tokens)
+        self._layer_anchor = _layer_anchor_tokens(self._edge, self._anchor_tokens)
         self._expand_below_preview = bool(getattr(module, "expand_below_preview", False))
         self._panel_orientation = (
             "v" if (self._expand_below_preview or self._edge in ("top", "bottom")) else "h"
@@ -163,16 +175,22 @@ class IslandModuleWindow(WaylandWindow):
         self.scheduler = scheduler or GLibTimerScheduler()
         self.coordinator = coordinator or TabCoordinator()
 
+        self._current_monitor: Gdk.Monitor | None = None
+        self._last_window_size: tuple[int, int] = (0, 0)
+        self._applied_hp_int: int = -1
+        self._applied_margin_tuple: tuple[int, int, int, int] = (-1, -1, -1, -1)
+        init_margins = self._margin_tuple_for_hp(tab_config.hover_padding)
         super().__init__(
             name=f"fabric-{self.tab_id}-window",
             layer="top",
-            anchor=" ".join(sorted(self._anchor_tokens)),
+            anchor=" ".join(sorted(self._layer_anchor)),
             exclusivity="none",
             keyboard_mode="none",
-            margin=self._format_margin(hp=tab_config.hover_padding),
+            margin=f"{init_margins[0]}px {init_margins[1]}px {init_margins[2]}px {init_margins[3]}px",
             visible=False,
             all_visible=False,
         )
+        self._applied_margin_tuple = init_margins
         self.get_style_context().add_class("fabric-widget-window")
 
         self._hover_timer_id: int | None = None
@@ -204,6 +222,10 @@ class IslandModuleWindow(WaylandWindow):
         self._anim_from_expand_cross: float | None = None
         self._anim_to_expand_cross: float | None = None
         self._applied_expand_cross: int | None = None
+        self._anim_from_expand_alt: float | None = None
+        self._anim_to_expand_alt: float | None = None
+        self._applied_expand_alt: int | None = None
+        self._last_settled_expand_alt: int | None = None
         self._last_window_size: tuple[int, int] = (0, 0)
         self._last_mode: str | None = None
         self._tick_1s_id: int | None = None
@@ -213,6 +235,10 @@ class IslandModuleWindow(WaylandWindow):
         self._safe_max_h: int = tab_config.max_expanded_height
         self._anim_interaction_locked: bool = False
         self._desired_top_above_child: bool = True
+        self._desired_keyboard_mode: str = "none"
+        self._focus_grace_until_us: int = 0
+        self._collapse_grace_until_us: int = 0
+        self._last_click_sig: tuple[int, int, int, int] | None = None
 
         self._ctx = ModuleContext(
             config=config,
@@ -229,6 +255,7 @@ class IslandModuleWindow(WaylandWindow):
             present_and_focus=self._present_and_focus,
             is_animating=lambda: self._anim_interaction_locked,
             is_hovered=lambda: bool(getattr(self.state, "hovered", False)),
+            is_expanded=self._mode_is_expanded,
         )
 
         self.state = self.module.create_state_machine(
@@ -237,28 +264,53 @@ class IslandModuleWindow(WaylandWindow):
             coordinator=self.coordinator,
             on_change=self._render_snapshot,
         )
+        self.coordinator.register_layer_callback(self.tab_id, self._set_on_top_layer)
 
         # Build module-supplied widgets
-        self.preview_widget = self.module.build_preview(self._ctx)
+        self.preview_widget = (
+            self.module.build_preview(self._ctx)
+            if getattr(self.module, "has_preview", True)
+            else None
+        )
+        self._has_preview = bool(
+            getattr(self.module, "has_preview", True) and self.preview_widget is not None
+        )
         self.expanded_widget = self.module.build_expanded(self._ctx) if self.module.expandable else None
         self._expandable = bool(self.module.expandable and self.expanded_widget is not None)
         self.transient_widgets = self.module.build_transients(self._ctx)
 
-        # Bump view (sized by tab_config)
-        self.bump_view = Gtk.Box()
-        self.bump_view.set_name(f"{self.tab_id}-bump-view")
-        self.bump_view.get_style_context().add_class("widget-bump-view")
-        self.bump_view.set_size_request(tab_config.bump_width, tab_config.bump_height)
+        # Bump view (sized by tab_config bumpWidth / bumpDepth and edge orientation)
+        self.bump_view = BumpElement(
+            name=f"{self.tab_id}-bump-view",
+            width_px=tab_config.bump_width,
+            depth_px=tab_config.bump_depth,
+            edge=self._edge,
+        )
 
         preview_max_w = (
             tab_config.max_expanded_width if not self._expandable else tab_config.max_preview_width
         )
-        self.preview_box = ConstrainedBox(
-            name=f"{self.tab_id}-preview",
-            orientation="v",
-            max_width=preview_max_w,
-            children=[self.preview_widget],
-        )
+        self.preview_click_box: EventBox | None = None
+        if self._has_preview and self.preview_widget is not None:
+            if self._expandable:
+                self.preview_click_box = EventBox(
+                    events=["button-press"],
+                    child=self.preview_widget,
+                )
+                self.preview_click_box.set_visible_window(False)
+                self.preview_click_box.set_above_child(False)
+                self.preview_click_box.connect("button-press-event", self._on_top_click)
+                preview_child: Gtk.Widget = self.preview_click_box
+            else:
+                preview_child = self.preview_widget
+            self.preview_box = PreviewContainer(
+                name=f"{self.tab_id}-preview",
+                orientation="v",
+                max_width=preview_max_w,
+                children=[preview_child],
+            )
+        else:
+            self.preview_box = None
 
         self.top_stack = Stack(
             transition_type="none" if self._reduced_motion else "crossfade",
@@ -267,8 +319,15 @@ class IslandModuleWindow(WaylandWindow):
         )
         self.top_stack.set_hhomogeneous(False)
         self.top_stack.set_vhomogeneous(False)
+        self.top_stack.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.ENTER_NOTIFY_MASK
+            | Gdk.EventMask.LEAVE_NOTIFY_MASK
+        )
+        self.top_stack.connect("button-press-event", self._on_top_click)
         self.top_stack.add_named(self.bump_view, "bump")
-        self.top_stack.add_named(self.preview_box, "preview")
+        if self.preview_box is not None:
+            self.top_stack.add_named(self.preview_box, "preview")
         for tname, twidget in self.transient_widgets.items():
             self.top_stack.add_named(twidget, tname)
         self.top_stack.set_visible_child_name("bump")
@@ -285,17 +344,13 @@ class IslandModuleWindow(WaylandWindow):
 
         shell_orientation = self._panel_orientation
         shell_children: list[Gtk.Widget] = [self.top_click_box]
-        self.expanded_box: ConstrainedBox | None = None
+        self.expanded_box: ExpandedContainer | None = None
         self.expanded_revealer: Revealer | None = None
         self.expanded_clip: SmoothAxisClip | None = None
         self.expanded_shield: EventBox | None = None
 
         if self._expandable and self.expanded_widget is not None:
-            exp_max_w = (
-                config.expanded_content_width(tab_config.max_expanded_width)
-                if self.tab_id == "center"
-                else tab_config.max_expanded_width
-            )
+            exp_max_w = self._expanded_content_cap(tab_config.max_expanded_width)
             divider_edge = (
                 "top"
                 if (self._expand_below_preview and self._edge in ("left", "right"))
@@ -305,15 +360,14 @@ class IslandModuleWindow(WaylandWindow):
             cross_axis = "height" if shell_orientation == "h" else "width"
             cross_align = _panel_cross_align(shell_orientation, self._anchor_tokens)
 
-            self.expanded_box = ConstrainedBox(
+            self.expanded_box = ExpandedContainer(
                 name=f"{self.tab_id}-expanded",
                 orientation="v",
                 spacing=6 if self.tab_id == "center" else 0,
                 max_width=exp_max_w,
+                style_classes=[f"edge-{divider_edge}"],
                 children=[self.expanded_widget],
             )
-            self.expanded_box.get_style_context().add_class("widget-expanded-panel")
-            self.expanded_box.get_style_context().add_class(f"edge-{divider_edge}")
             self.expanded_box.set_no_show_all(True)
 
             self.expanded_revealer = Revealer(
@@ -338,6 +392,7 @@ class IslandModuleWindow(WaylandWindow):
             )
             self.expanded_shield.set_visible_window(False)
             self.expanded_shield.set_above_child(False)
+            self.expanded_shield.connect("button-press-event", self._on_expanded_body_click)
             self.expanded_shield.set_no_show_all(True)
 
             if self._edge == "bottom" or (self._edge == "right" and shell_orientation == "h"):
@@ -431,18 +486,100 @@ class IslandModuleWindow(WaylandWindow):
                 pass
         return False
 
-    def _margin_tuple_for_hp(self, hp: int) -> tuple[int, int, int, int]:
+    def _effective_edge_margin(self) -> int:
+        if self.tab_config.edge_margin is not None:
+            return max(0, int(self.tab_config.edge_margin))
+        return max(0, int(self.config.edge_margin))
+
+    def _get_monitor_size(self) -> tuple[int, int] | None:
+        mon = self._current_monitor or self.niri.resolve_active_gdk_monitor()
+        if mon is None:
+            return None
+        try:
+            geom = mon.get_geometry()
+            if geom.width > 0 and geom.height > 0:
+                return int(geom.width), int(geom.height)
+        except Exception:
+            pass
+        return self.niri.get_monitor_workarea_size(mon)
+
+    def _margin_tuple_for_hp(
+        self,
+        hp: int,
+        *,
+        size: tuple[int, int] | None = None,
+    ) -> tuple[int, int, int, int]:
         tc = self.tab_config
         tok = self._anchor_tokens
         mt = tc.margin_top if self._edge == "top" or "top" not in tok else max(0, tc.margin_top - hp)
         mr = tc.margin_right if self._edge == "right" or "right" not in tok else max(0, tc.margin_right - hp)
         mb = tc.margin_bottom if self._edge == "bottom" or "bottom" not in tok else max(0, tc.margin_bottom - hp)
         ml = tc.margin_left if self._edge == "left" or "left" not in tok else max(0, tc.margin_left - hp)
+
+        if self._edge_centered:
+            return (mt, mr, mb, ml)
+
+        mon_size = self._get_monitor_size()
+        if mon_size is None:
+            return (mt, mr, mb, ml)
+
+        mon_w, mon_h = mon_size
+        clr = self._effective_edge_margin()
+        win_w, win_h = size if size is not None else self._last_window_size
+        preserve_pos = (
+            self._last_window_size != (0, 0)
+            and self._applied_margin_tuple[0] >= 0
+            and self.module.is_hover_preview_active()
+        )
+        if self._edge in ("top", "bottom"):
+            vis_w = max(1, (win_w if win_w > 0 else tc.bump_width + 2 * hp) - 2 * hp)
+            if "left" in tok and "right" not in tok:
+                orig_start = tc.margin_left
+            else:
+                orig_start = max(0, mon_w - tc.margin_right - tc.bump_width)
+            center_x = orig_start + tc.bump_width * 0.5
+            min_left = clr if (vis_w > tc.bump_width or orig_start >= clr) else orig_start
+            max_left = max(min_left, mon_w - clr - vis_w)
+            desired_x = (
+                self._applied_margin_tuple[3] + hp
+                if preserve_pos
+                else int(round(center_x - vis_w * 0.5))
+            )
+            shell_x = max(min_left, min(max_left, desired_x))
+            ml = max(0, shell_x - hp)
+            mr = 0
+        else:
+            vis_h = max(1, (win_h if win_h > 0 else tc.bump_width + 2 * hp) - 2 * hp)
+            if "top" in tok and "bottom" not in tok:
+                orig_start = tc.margin_top
+            else:
+                orig_start = max(0, mon_h - tc.margin_bottom - tc.bump_width)
+            center_y = orig_start + tc.bump_width * 0.5
+            min_top = clr if (vis_h > tc.bump_width or orig_start >= clr) else orig_start
+            max_top = max(min_top, mon_h - clr - vis_h)
+            desired_y = (
+                self._applied_margin_tuple[0] + hp
+                if preserve_pos
+                else int(round(center_y - vis_h * 0.5))
+            )
+            shell_y = max(min_top, min(max_top, desired_y))
+            mt = max(0, shell_y - hp)
+            mb = 0
         return (mt, mr, mb, ml)
 
-    def _format_margin(self, *, hp: int) -> str:
-        mt, mr, mb, ml = self._margin_tuple_for_hp(hp)
-        return f"{mt}px {mr}px {mb}px {ml}px"
+    def _apply_window_margins(
+        self,
+        *,
+        hp: int | None = None,
+        size: tuple[int, int] | None = None,
+    ) -> None:
+        eff_hp = self._applied_hp_int if hp is None else hp
+        if eff_hp < 0:
+            eff_hp = max(0, int(round(self._applied_hp)))
+        margins = self._margin_tuple_for_hp(eff_hp, size=size)
+        if margins != self._applied_margin_tuple:
+            self._applied_margin_tuple = margins
+            self.margin = margins
 
     def _apply_hover_padding(self, hp_val: float) -> None:
         hp_i = max(0, int(round(hp_val)))
@@ -453,7 +590,7 @@ class IslandModuleWindow(WaylandWindow):
         self.shell.set_margin_right(0 if self._edge == "right" else hp_i)
         self.shell.set_margin_bottom(0 if self._edge == "bottom" else hp_i)
         self.shell.set_margin_left(0 if self._edge == "left" else hp_i)
-        self.margin = self._margin_tuple_for_hp(hp_i)
+        self._apply_window_margins(hp=hp_i)
 
     def _default_active_padding(self) -> tuple[float, float, float, float]:
         cfg = self.config
@@ -486,6 +623,11 @@ class IslandModuleWindow(WaylandWindow):
             self.monitor = mon
             self._apply_monitor_constraints(mon)
 
+    def _expanded_content_cap(self, outer_max_w: int) -> int:
+        if self.tab_id == "center" or self._edge in ("top", "bottom"):
+            return self.config.expanded_content_width(outer_max_w)
+        return max(240, int(outer_max_w) - 2 * (self.config.expanded_padding + self.config.border_width))
+
     def _apply_monitor_constraints(self, mon: Gdk.Monitor | None) -> None:
         self._current_monitor = mon
         workarea = self.niri.get_monitor_workarea_size(mon)
@@ -493,24 +635,19 @@ class IslandModuleWindow(WaylandWindow):
             return
         wa_w, wa_h = workarea
         tc = self.tab_config
-        horiz_margin = tc.margin_left + tc.margin_right
-        vert_margin = tc.margin_top + tc.margin_bottom
-        safe_max_w = min(tc.max_expanded_width, max(240, wa_w - max(24, horiz_margin + 24)))
-        safe_max_h = min(tc.max_expanded_height, max(160, wa_h - max(24, vert_margin + 48)))
+        clr = self._effective_edge_margin()
+        safe_max_w = min(tc.max_expanded_width, max(240, wa_w - 2 * clr))
+        safe_max_h = min(tc.max_expanded_height, max(160, wa_h - 2 * clr))
         self._safe_max_w = safe_max_w
         self._safe_max_h = safe_max_h
 
         self.shell.set_max_width(safe_max_w)
         if self.expanded_box is not None:
-            exp_w = (
-                self.config.expanded_content_width(safe_max_w)
-                if self.tab_id == "center"
-                else min(tc.max_expanded_width, safe_max_w)
+            self.expanded_box.set_max_width(self._expanded_content_cap(safe_max_w))
+        if self.preview_box is not None:
+            self.preview_box.set_max_width(
+                safe_max_w if not self._expandable else min(tc.max_preview_width, safe_max_w)
             )
-            self.expanded_box.set_max_width(exp_w)
-        self.preview_box.set_max_width(
-            safe_max_w if not self._expandable else min(tc.max_preview_width, safe_max_w)
-        )
         self.module.on_apply_constraints(safe_max_w, safe_max_h)
         if self._mode_is_expanded() and self._anim_to_expand_cross is None:
             self._apply_expand_cross_cap(max(1, int(round(self._expanded_target_cross()))))
@@ -524,8 +661,22 @@ class IslandModuleWindow(WaylandWindow):
         mode = getattr(self.state, "mode", None)
         return getattr(mode, "value", "bump")
 
+    def _set_on_top_layer(self, on_top: bool) -> None:
+        target = "overlay" if on_top else "top"
+        try:
+            cur = getattr(self.layer, "name", str(self.layer)).lower()
+            if cur != target:
+                self.layer = target
+        except Exception:
+            pass
+
     def _present_and_focus(self, focus_first: bool = True) -> None:
+        self._desired_keyboard_mode = "on-demand"
         self.keyboard_mode = "on-demand"
+        self._focus_grace_until_us = GLib.get_monotonic_time() + 500_000
+        self.coordinator.notify_focused(self.tab_id)
+        if focus_first and hasattr(self.state, "set_focused"):
+            self.state.set_focused(True)
         self.present()
         if focus_first:
             GLib.idle_add(self._focus_after_expand)
@@ -534,7 +685,12 @@ class IslandModuleWindow(WaylandWindow):
 
     def _focus_after_expand(self) -> bool:
         if self._mode_is_expanded():
+            self._desired_keyboard_mode = "on-demand"
+            self.keyboard_mode = "on-demand"
+            self.present()
             self.module.on_focus_first()
+            if self.get_focus() is None:
+                self.event_box.grab_focus()
         return False
 
     def open_expanded_from_action(self) -> None:
@@ -547,16 +703,19 @@ class IslandModuleWindow(WaylandWindow):
             if self._mode_is_expanded():
                 self._present_and_focus(True)
         else:
-            self.show_preview_from_action()
+            self.show_preview_from_action(from_user_action=True)
 
-    def show_preview_from_action(self) -> None:
+    def show_preview_from_action(self, *, from_user_action: bool = True) -> None:
         self.sync_monitor()
         # While expanded the module's data is already live, so refreshing it here
         # only stalls the collapse (the calendar re-parses its files on the UI thread).
         if not self._mode_is_expanded():
             self.module.on_before_preview()
         if hasattr(self.state, "show_preview"):
-            self.state.show_preview()
+            try:
+                self.state.show_preview(from_user_action=from_user_action)
+            except TypeError:
+                self.state.show_preview()
         elif hasattr(self.state, "show_compact"):
             self.state.show_compact(capture_focus=True)
             if self._mode_value() == "compact":
@@ -622,7 +781,9 @@ class IslandModuleWindow(WaylandWindow):
             self._schedule_leave()
         return False
 
-    def _on_enter(self, *_args) -> bool:
+    def _on_enter(self, _widget=None, event=None) -> bool:
+        if event is not None and getattr(event, "detail", None) == Gdk.NotifyType.INFERIOR:
+            return False
         self._surface_hovered = True
         self._cancel_leave_verify()
         self._cancel_leave_timer()
@@ -674,18 +835,57 @@ class IslandModuleWindow(WaylandWindow):
             self.state.set_hovered(False)
         return False
 
-    def _on_top_click(self, _widget, event) -> bool:
+    def _is_duplicate_click(self, event) -> bool:
+        t = getattr(event, "time", None)
+        btn = getattr(event, "button", None)
+        xr = getattr(event, "x_root", None)
+        yr = getattr(event, "y_root", None)
+        if t is None or btn is None or xr is None or yr is None:
+            return False
+        sig = (int(t), int(btn), int(round(xr)), int(round(yr)))
+        if sig == self._last_click_sig:
+            return True
+        self._last_click_sig = sig
+        return False
+
+    def _on_expanded_body_click(self, _widget, event) -> bool:
         if getattr(event, "button", 1) != 1:
             return False
+        # Clicking blank area inside expanded panel keeps it open and ensures focus stays here.
+        if self._mode_is_expanded():
+            self.coordinator.notify_focused(self.tab_id)
+            if hasattr(self.state, "set_focused"):
+                self.state.set_focused(True)
+            self._focus_grace_until_us = GLib.get_monotonic_time() + 250_000
+            self.present()
+        return True
+
+    def _handle_surface_click(self, event) -> bool:
         mode_val = self._mode_value()
-        if self._anim_interaction_locked and mode_val == "expanded":
-            return True
         if self.module.on_top_clicked(event, mode_val):
             return True
         if mode_val == "expanded" and self._expandable:
             self._queue_header_collapse()
             return True
-        return self._on_shell_click(_widget, event)
+        if mode_val in ("bump", "preview"):
+            self.sync_monitor()
+            if self._expandable:
+                self.module.on_before_expand()
+                if hasattr(self.state, "click_bump_or_preview"):
+                    self.state.click_bump_or_preview()
+                if self._mode_is_expanded():
+                    self._present_and_focus(True)
+            elif hasattr(self.state, "click_bump_or_preview"):
+                self.state.click_bump_or_preview()
+            return True
+        return False
+
+    def _on_top_click(self, _widget, event) -> bool:
+        if getattr(event, "button", 1) != 1:
+            return False
+        if self._is_duplicate_click(event):
+            return True
+        return self._handle_surface_click(event)
 
     def _queue_header_collapse(self) -> None:
         """Collapse EXPANDED -> PREVIEW once GTK has finished dispatching the click.
@@ -701,7 +901,8 @@ class IslandModuleWindow(WaylandWindow):
         self._header_collapse_id = None
         if not self._mode_is_expanded():
             return False
-        self.show_preview_from_action()
+        self._collapse_grace_until_us = GLib.get_monotonic_time() + 250_000
+        self.show_preview_from_action(from_user_action=False)
         self._flush_layout()
         self._schedule_hover_resync()
         return False
@@ -719,6 +920,8 @@ class IslandModuleWindow(WaylandWindow):
             pass
 
     def _pointer_in_shell(self) -> bool:
+        if not self._surface_hovered:
+            return False
         try:
             alloc = self.event_box.get_allocation()
             x, y = self.event_box.get_pointer()
@@ -753,23 +956,9 @@ class IslandModuleWindow(WaylandWindow):
     def _on_shell_click(self, _widget, event) -> bool:
         if getattr(event, "button", 1) != 1:
             return False
-        mode_val = self._mode_value()
-        if self._anim_interaction_locked and mode_val == "expanded":
+        if self._is_duplicate_click(event):
             return True
-        if mode_val in ("bump", "preview"):
-            if self.module.on_top_clicked(event, mode_val):
-                return True
-            self.sync_monitor()
-            if self._expandable:
-                self.module.on_before_expand()
-                if hasattr(self.state, "click_bump_or_preview"):
-                    self.state.click_bump_or_preview()
-                if self._mode_is_expanded():
-                    self._present_and_focus(True)
-            elif not self._anim_interaction_locked and hasattr(self.state, "click_bump_or_preview"):
-                self.state.click_bump_or_preview()
-            return True
-        return False
+        return self._handle_surface_click(event)
 
     def _on_window_scroll(self, _widget, event) -> bool:
         scroll_w = self.module.get_scroll_widget()
@@ -791,7 +980,11 @@ class IslandModuleWindow(WaylandWindow):
     def _on_toplevel_focus_changed(self, *_args) -> None:
         has_focus = bool(self.get_property("has-toplevel-focus"))
         if has_focus:
-            if self._mode_value() in ("compact", "preview", "expanded"):
+            mode_val = self._mode_value()
+            if self._mode_is_expanded() or (
+                mode_val in ("compact", "preview") and self._desired_keyboard_mode != "none"
+            ):
+                self.coordinator.notify_focused(self.tab_id)
                 self.state.set_focused(True)
         else:
             GLib.idle_add(self._check_focus_left)
@@ -801,12 +994,19 @@ class IslandModuleWindow(WaylandWindow):
             GLib.idle_add(self._check_click_outside)
 
     def _check_focus_left(self) -> bool:
+        if self._mode_is_expanded() and GLib.get_monotonic_time() < self._focus_grace_until_us:
+            return False
         if not self.get_property("has-toplevel-focus"):
             self.state.set_focused(False)
         return False
 
     def _check_click_outside(self) -> bool:
-        if not self.is_active() and not self._is_pointer_inside():
+        now = GLib.get_monotonic_time()
+        if self._mode_is_expanded() and now < self._focus_grace_until_us:
+            return False
+        if now < self._collapse_grace_until_us:
+            return False
+        if not self.is_active() and not self.get_property("has-toplevel-focus") and not self._is_pointer_inside():
             self.state.click_outside()
         return False
 
@@ -836,6 +1036,15 @@ class IslandModuleWindow(WaylandWindow):
             if self.expanded_shield is not None:
                 self.expanded_shield.hide()
             self._apply_expand_cross_cap(None)
+            self._apply_expand_alt_cap(None)
+            self._last_settled_expand_alt = None
+        elif self._mode_is_expanded() and self.expanded_revealer is not None and self.expanded_revealer.get_child_revealed():
+            if self.expanded_clip is not None and self._anim_from_expand_alt is None:
+                ca = self.expanded_clip.get_allocation()
+                settled = ca.height if self._panel_orientation == "v" else ca.width
+                if settled > 10:
+                    self._last_settled_expand_alt = int(settled)
+            self._focus_after_expand()
         self._schedule_size_sync()
 
     def _cancel_anim_ticks(self) -> None:
@@ -865,11 +1074,25 @@ class IslandModuleWindow(WaylandWindow):
         if self.tab_id == "center":
             return float(max(280, self.config.expanded_content_width(self.shell._max_width)))
         exp_w = self.expanded_box.get_preferred_width()[1] if self.expanded_box is not None else 260
-        return float(max(200, min(self._safe_max_w, exp_w)))
+        cap_w = min(self._safe_max_w, getattr(self.expanded_box, "_max_width", self._safe_max_w))
+        return float(max(200, min(cap_w, exp_w)))
+
+    def _expanded_target_alt(self) -> float:
+        if self._panel_orientation == "v":
+            target_w = max(1, int(round(self._expanded_target_cross())))
+            exp_h = (
+                self.expanded_box.get_preferred_height_for_width(target_w)[1]
+                if self.expanded_box is not None
+                else 200
+            )
+            return float(max(1, min(self._safe_max_h, exp_h)))
+        exp_w = self.expanded_box.get_preferred_width()[1] if self.expanded_box is not None else 260
+        return float(max(1, min(self._safe_max_w, exp_w)))
 
     def _current_cross_hint(self) -> float:
         if self._applied_expand_cross is not None:
             return float(self._applied_expand_cross)
+        bump_w_px, bump_h_px = self.tab_config.bump_pixel_size()
         if self._panel_orientation == "h":
             if self.expanded_clip is not None and self.expanded_clip.get_visible():
                 ah = self.expanded_clip.get_allocation().height
@@ -878,7 +1101,7 @@ class IslandModuleWindow(WaylandWindow):
             top_h = self.top_stack.get_allocated_height()
             if top_h > 10:
                 return float(top_h)
-            return float(max(self.tab_config.bump_height, self.top_stack.get_preferred_height()[1]))
+            return float(max(bump_h_px, self.top_stack.get_preferred_height()[1]))
         if self.expanded_clip is not None and self.expanded_clip.get_visible():
             aw = self.expanded_clip.get_allocation().width
             if aw > 10:
@@ -886,21 +1109,61 @@ class IslandModuleWindow(WaylandWindow):
         top_w = self.top_stack.get_allocated_width()
         if top_w > 10:
             return float(top_w)
-        return float(max(self.tab_config.bump_width, self.top_stack.get_preferred_width()[1]))
+        return float(max(bump_w_px, self.top_stack.get_preferred_width()[1]))
 
     def _bump_cross_hint(self) -> float:
-        return float(self.tab_config.bump_height if self._panel_orientation == "h" else self.tab_config.bump_width)
+        bump_w_px, bump_h_px = self.tab_config.bump_pixel_size()
+        return float(bump_h_px if self._panel_orientation == "h" else bump_w_px)
 
     def _preview_cross_hint(self) -> float:
+        bump_w_px, bump_h_px = self.tab_config.bump_pixel_size()
+        if self.preview_box is None:
+            return float(bump_h_px if self._panel_orientation == "h" else bump_w_px)
         if self._panel_orientation == "h":
-            return float(max(self.tab_config.bump_height, self.preview_box.get_preferred_height()[1]))
-        return float(max(self.tab_config.bump_width, self.preview_box.get_preferred_width()[1]))
+            return float(max(bump_h_px, self.preview_box.get_preferred_height()[1]))
+        return float(max(bump_w_px, self.preview_box.get_preferred_width()[1]))
 
     def _apply_expand_cross_cap(self, cap: int | None) -> None:
         if self.expanded_clip is None or cap == self._applied_expand_cross:
             return
         self._applied_expand_cross = cap
         self.expanded_clip.set_size_cap(cap)
+
+    def _apply_expand_alt_cap(self, cap: int | None) -> None:
+        if self.expanded_clip is None or cap == self._applied_expand_alt:
+            return
+        self._applied_expand_alt = cap
+        self.expanded_clip.set_alt_cap(cap)
+
+    def _start_expanded_resize_anim(
+        self,
+        from_cross: float,
+        to_cross: float,
+        from_alt: float | None,
+        to_alt: float | None,
+    ) -> None:
+        self._anim_from_border = self._applied_border
+        self._anim_to_border = self._applied_border
+        self._anim_from_padding = self._applied_padding
+        self._anim_to_padding = self._applied_padding
+        self._anim_from_radii = self._applied_radii
+        self._anim_to_radii = self._applied_radii
+        self._anim_from_hp = self._applied_hp
+        self._anim_to_hp = self._applied_hp
+        self._anim_from_expand_cross = float(from_cross)
+        self._anim_to_expand_cross = float(to_cross)
+        self._apply_expand_cross_cap(max(1, int(round(from_cross))))
+        if from_alt is not None and to_alt is not None:
+            self._anim_from_expand_alt = float(from_alt)
+            self._anim_to_expand_alt = float(to_alt)
+            self._apply_expand_alt_cap(max(1, int(round(from_alt))))
+        else:
+            self._anim_from_expand_alt = None
+            self._anim_to_expand_alt = None
+            self._apply_expand_alt_cap(None)
+        now = GLib.get_monotonic_time()
+        self._style_start_us = now
+        self._style_end_us = now + self._transition_ms * 1000
 
     def _target_shell_style(
         self,
@@ -966,13 +1229,34 @@ class IslandModuleWindow(WaylandWindow):
         self._apply_hover_padding(hp)
 
         if self._anim_from_expand_cross is not None and self._anim_to_expand_cross is not None:
+            if self._mode_is_expanded():
+                live_target = float(self._expanded_target_cross())
+                self._anim_to_expand_cross = live_target
+            else:
+                live_target = self._anim_to_expand_cross
             if progress >= 1.0 and self._mode_is_expanded():
-                self._apply_expand_cross_cap(max(1, int(round(self._expanded_target_cross()))))
+                self._apply_expand_cross_cap(max(1, int(round(live_target))))
                 self._anim_from_expand_cross = None
                 self._anim_to_expand_cross = None
             else:
-                cur_cross = lerp(self._anim_from_expand_cross, self._anim_to_expand_cross, eased)
+                cur_cross = lerp(self._anim_from_expand_cross, live_target, eased)
                 self._apply_expand_cross_cap(max(1, int(round(cur_cross))))
+
+        if self._anim_from_expand_alt is not None and self._anim_to_expand_alt is not None:
+            if self._mode_is_expanded():
+                live_alt = float(self._expanded_target_alt())
+                self._anim_to_expand_alt = live_alt
+            else:
+                live_alt = self._anim_to_expand_alt
+            if progress >= 1.0 or not self._mode_is_expanded():
+                self._apply_expand_alt_cap(None)
+                if self._mode_is_expanded():
+                    self._last_settled_expand_alt = max(1, int(round(live_alt)))
+                self._anim_from_expand_alt = None
+                self._anim_to_expand_alt = None
+            else:
+                cur_alt = lerp(self._anim_from_expand_alt, live_alt, eased)
+                self._apply_expand_alt_cap(max(1, int(round(cur_alt))))
 
     def _step_animation(self) -> bool:
         now = GLib.get_monotonic_time()
@@ -1008,6 +1292,8 @@ class IslandModuleWindow(WaylandWindow):
             if self.expanded_shield is not None:
                 self.expanded_shield.hide()
             self._apply_expand_cross_cap(None)
+            self._apply_expand_alt_cap(None)
+            self._last_settled_expand_alt = None
         self._sync_window_size()
         self.shell.queue_draw()
         return False
@@ -1046,12 +1332,59 @@ class IslandModuleWindow(WaylandWindow):
         return False
 
     def _schedule_size_sync(self) -> None:
+        if (
+            self._mode_is_expanded()
+            and self.expanded_clip is not None
+            and self.expanded_box is not None
+            and self.expanded_revealer is not None
+            and self.expanded_revealer.get_reveal_child()
+            and (self.expanded_revealer.get_child_revealed() or self._anim_from_expand_alt is not None or self._transition_ms <= 0)
+        ):
+            self._sync_expanded_dynamic_height()
+            target_cross = float(self._expanded_target_cross())
+            target_alt = float(self._expanded_target_alt())
+            cur_cross = (
+                float(self._applied_expand_cross)
+                if self._applied_expand_cross is not None
+                else self._current_cross_hint()
+            )
+            anim_target_cross = (
+                float(self._anim_to_expand_cross)
+                if self._anim_to_expand_cross is not None
+                else cur_cross
+            )
+            cur_alt = (
+                float(self._applied_expand_alt)
+                if self._applied_expand_alt is not None
+                else (float(self._last_settled_expand_alt) if self._last_settled_expand_alt is not None else None)
+            )
+            anim_target_alt = (
+                float(self._anim_to_expand_alt)
+                if self._anim_to_expand_alt is not None
+                else cur_alt
+            )
+            cross_changed = abs(target_cross - anim_target_cross) >= 1.0
+            alt_changed = cur_alt is not None and anim_target_alt is not None and abs(target_alt - anim_target_alt) >= 1.0
+            if cross_changed or alt_changed:
+                if self._transition_ms > 0:
+                    self._start_expanded_resize_anim(
+                        cur_cross,
+                        target_cross,
+                        cur_alt,
+                        target_alt if cur_alt is not None else None,
+                    )
+                else:
+                    self._apply_expand_cross_cap(max(1, int(round(target_cross))))
+                    self._apply_expand_alt_cap(None)
+                    self._last_settled_expand_alt = max(1, int(round(target_alt)))
+
         if self._size_idle_id is None:
             self._size_idle_id = GLib.idle_add(self._on_idle_size_sync)
         if self._transition_ms > 0:
             now = GLib.get_monotonic_time()
-            self._size_end_us = max(self._size_end_us, now + (self._transition_ms + 70) * 1000)
-            self._hard_cap_us = now + (self._transition_ms + 350) * 1000
+            if not self._anim_interaction_locked:
+                self._size_end_us = max(self._size_end_us, now + (self._transition_ms + 70) * 1000)
+                self._hard_cap_us = max(self._hard_cap_us, now + (self._transition_ms + 300) * 1000)
             if self._tick_cb_id is None:
                 self._tick_cb_id = self.add_tick_callback(self._on_anim_tick)
             if self._anim_fallback_id is None:
@@ -1104,21 +1437,39 @@ class IslandModuleWindow(WaylandWindow):
         except Exception:
             pass
 
+    def _sync_expanded_dynamic_height(self) -> None:
+        if not self._mode_is_expanded():
+            return
+        workarea = self.niri.get_monitor_workarea_size(self._current_monitor)
+        wa_h = workarea[1] if workarea is not None else 900
+        _min_t, nat_top = self.top_stack.get_preferred_height()
+        used = self.tab_config.margin_top + self.tab_config.margin_bottom + (nat_top if self._edge in ("top", "bottom") else 0) + 64
+        self.module.on_dynamic_height(max(120, wa_h - used))
+
     def _sync_window_size(self) -> None:
-        if self._mode_is_expanded():
-            workarea = self.niri.get_monitor_workarea_size(self._current_monitor)
-            wa_h = workarea[1] if workarea is not None else 900
-            _min_t, nat_top = self.top_stack.get_preferred_height()
-            used = self.tab_config.margin_top + self.tab_config.margin_bottom + (nat_top if self._edge in ("top", "bottom") else 0) + 64
-            self.module.on_dynamic_height(max(120, wa_h - used))
+        self._sync_expanded_dynamic_height()
 
         _min_w, nat_w = self.event_box.get_preferred_width()
-        _min_h, nat_h = self.event_box.get_preferred_height()
+        _min_h, nat_h = self.event_box.get_preferred_height_for_width(max(1, nat_w))
         target = (max(1, nat_w), max(1, nat_h))
-        if target != self._last_window_size:
+        self._apply_window_margins(size=target)
+        cur_w, cur_h = self.get_size()
+        if target != self._last_window_size or (cur_w, cur_h) != target:
             self._last_window_size = target
+            self.set_default_size(target[0], target[1])
             self.resize(target[0], target[1])
             self.shell.queue_draw()
+        if (
+            self._mode_is_expanded()
+            and self.expanded_clip is not None
+            and self.expanded_revealer is not None
+            and self.expanded_revealer.get_child_revealed()
+            and self._anim_from_expand_alt is None
+        ):
+            ca = self.expanded_clip.get_allocation()
+            live_alt = ca.height if self._panel_orientation == "v" else ca.width
+            if live_alt > 10:
+                self._last_settled_expand_alt = int(live_alt)
         self._update_input_shape()
 
     # ------------------------------------------------------------------
@@ -1154,15 +1505,22 @@ class IslandModuleWindow(WaylandWindow):
         pres: ModePresentation = self.module.describe_snapshot(snap, prev_mode)
 
         if pres.keyboard_mode is not None:
+            self._desired_keyboard_mode = pres.keyboard_mode
             self.keyboard_mode = pres.keyboard_mode
         else:
-            self.keyboard_mode = "on-demand" if pres.expanded else "none"
+            kb_mode = "on-demand" if pres.expanded else "none"
+            self._desired_keyboard_mode = kb_mode
+            self.keyboard_mode = kb_mode
 
         self._desired_top_above_child = pres.top_click_above_child
-        if prev_mode != mode_val and self._transition_ms > 0 and mode_val != "bump":
-            self._lock_anim_interaction()
-        else:
-            self._unlock_anim_interaction()
+        if prev_mode != mode_val:
+            if self._transition_ms > 0 and (prev_mode == "expanded" or mode_val == "expanded"):
+                now_us = GLib.get_monotonic_time()
+                self._size_end_us = max(self._size_end_us, now_us + (self._transition_ms + 70) * 1000)
+                self._hard_cap_us = now_us + (self._transition_ms + 300) * 1000
+                self._lock_anim_interaction()
+            else:
+                self._unlock_anim_interaction()
 
         ctx = self.shell.get_style_context()
         for cls in ALL_SHELL_CLASSES:
@@ -1180,7 +1538,11 @@ class IslandModuleWindow(WaylandWindow):
 
         def _collapse_expanded() -> None:
             nonlocal expand_from_cross, expand_to_cross
+            self._anim_from_expand_alt = None
+            self._anim_to_expand_alt = None
+            self._last_settled_expand_alt = None
             if prev_mode == "expanded" and self._transition_ms > 0 and self.expanded_clip is not None:
+                self._apply_expand_alt_cap(None)
                 expand_from_cross = self._current_cross_hint()
                 if mode_val == "bump":
                     expand_to_cross = self._bump_cross_hint()
@@ -1205,6 +1567,7 @@ class IslandModuleWindow(WaylandWindow):
                     if self.expanded_shield is not None:
                         self.expanded_shield.hide()
                     self._apply_expand_cross_cap(None)
+                    self._apply_expand_alt_cap(None)
 
         if mode_val == "bump":
             self._cancel_hover_timer()
@@ -1234,12 +1597,12 @@ class IslandModuleWindow(WaylandWindow):
             self.expanded_clip.show()
             if self.expanded_shield is not None:
                 self.expanded_shield.show()
-            self._sync_window_size()
-            target_exp = float(max(pre_cross, self._expanded_target_cross()))
+            self._sync_expanded_dynamic_height()
+            target_exp = float(self._expanded_target_cross())
             if prev_mode is not None and prev_mode != "expanded" and self._transition_ms > 0:
                 expand_from_cross = pre_cross
                 expand_to_cross = target_exp
-            else:
+            elif prev_mode != "expanded" or self._transition_ms <= 0:
                 self._apply_expand_cross_cap(max(1, int(round(target_exp))))
             self.expanded_box.set_sensitive(True)
             self.expanded_revealer.set_reveal_child(True)
@@ -1299,6 +1662,8 @@ class EdgeWidgetModule(WidgetModule):
             scheduler=scheduler,
             hover_delay_ms=ctx.tab_config.hover_delay_ms,
             leave_delay_ms=ctx.tab_config.leave_delay_ms,
+            compact_idle_ms=ctx.config.durations.compact_idle_ms,
+            has_preview=self.has_preview,
             expandable=self.expandable,
             on_change=on_change,
             on_expanded=coordinator.notify_expanded,

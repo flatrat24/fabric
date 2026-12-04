@@ -258,14 +258,19 @@ class CalendarUiTests(unittest.TestCase):
                 self.assertEqual(mod.expanded_view.events_header_label.get_label(), tomorrow.strftime("%a, %b %d"))
                 self.assertEqual(len(mod.expanded_view.events_list_box.get_children()), 1)
 
-                # Clicking tomorrow again clears the filter back to Upcoming Events
+                # Clicking tomorrow again clears the filter back to hidden unfiltered header
                 mod.expanded_view._day_buttons[tomorrow].clicked()
                 self.assertIsNone(mod.expanded_view.selected_date)
-                self.assertEqual(mod.expanded_view.events_header_label.get_label(), "Upcoming Events")
+                self.assertFalse(mod.expanded_view.events_header.get_visible())
 
-                # Scrolling shifts week_offset forward cleanly
+                # Scrolling shifts week_offset forward cleanly while keeping pool size constant (O(1))
+                pool_size_before = len(mod.expanded_view._grid_slots)
+                self.assertGreater(pool_size_before, 0)
                 mod.expanded_view._scroll_by_weeks(1)
                 self.assertEqual(mod.provider.week_offset, 1)
+                mod.provider.shift_scroll_center(8)
+                self.assertEqual(mod.provider.scroll_center_offset, 8)
+                self.assertEqual(len(mod.expanded_view._grid_slots), pool_size_before)
 
                 # Opening expanded enters EXPANDED mode cleanly
                 win.open_expanded_from_action()
@@ -338,7 +343,7 @@ class CalendarUiTests(unittest.TestCase):
                 directory=str(root),
                 category_colors={"work": "dark blue"},
             )
-            tab_cfg = EdgeTabConfig(edge="right", anchor="top right", margin_top=48, bump_width=5, bump_height=200, max_expanded_width=720)
+            tab_cfg = EdgeTabConfig(edge="right", anchor="top right", margin_top=48, bump_width=200, bump_depth=5, max_expanded_width=720)
             cfg = IslandConfig(reduced_motion=True, calendar_tab=tab_cfg, calendar=cal_cfg)
             niri = NiriIntegration(start_stream=False)
             mod = CalendarModule()
@@ -358,7 +363,7 @@ class CalendarUiTests(unittest.TestCase):
                     mod.describe_snapshot(SimpleNamespace(mode=EdgeTabMode.EXPANDED), "preview").top_click_above_child
                 )
 
-                # Only current event has "NOW" green badge; next event has no "NEXT" badge.
+                # Only current event has "active" green badge; next event has no "NEXT" badge.
                 rows = [
                     ch for ch in mod.preview_view.get_children()
                     if ch.get_style_context().has_class("cal-preview-row")
@@ -367,11 +372,12 @@ class CalendarUiTests(unittest.TestCase):
                 pills_by_text: dict[str, Gtk.Widget] = {}
                 for row in rows:
                     for ch in row.get_children():
-                        if isinstance(ch, Gtk.Label) and ch.get_style_context().has_class("state-pill"):
-                            pills_by_text[ch.get_label()] = ch
-                self.assertIn("NOW", pills_by_text)
+                        if ch.get_style_context().has_class("state-pill"):
+                            lbl_text = ch.label.get_label() if hasattr(ch, "label") else (ch.get_label() if isinstance(ch, Gtk.Label) else "")
+                            pills_by_text[lbl_text] = ch
+                self.assertIn("active", pills_by_text)
                 self.assertNotIn("NEXT", pills_by_text)
-                self.assertTrue(pills_by_text["NOW"].get_style_context().has_class("online"))
+                self.assertTrue(pills_by_text["active"].get_style_context().has_class("online"))
 
                 # Left and right columns match height (widget adheres strictly to calendar grid height).
                 self.assertEqual(
@@ -392,11 +398,16 @@ class CalendarUiTests(unittest.TestCase):
                 win.open_expanded_from_action()
                 self.assertEqual(win.state.mode, EdgeTabMode.EXPANDED)
                 self.assertTrue(win._on_top_click(win.top_click_box, SimpleNamespace(button=1)))
+                from gi.repository import GLib
+                ctx_main = GLib.MainContext.default()
+                for _ in range(30):
+                    if not ctx_main.iteration(False):
+                        break
                 self.assertEqual(win.state.mode, EdgeTabMode.PREVIEW)
 
-                # When expanded, header preview lines include inline event details; clicking an
-                # event focuses its first day, keeps only that event's border green, preserves
-                # the card height (no card growth), and adds its details to the header.
+                # Header stays static (never changes when events/dates are clicked); clicking an
+                # event focuses its first day without filtering, removes calendar pills, and
+                # expands that card live to show full details + description.
                 def _walk_labels(w):
                     res = [w.get_label()] if isinstance(w, Gtk.Label) else []
                     if hasattr(w, "get_children"):
@@ -405,11 +416,14 @@ class CalendarUiTests(unittest.TestCase):
                     return res
 
                 win.open_expanded_from_action()
-                header_texts = _walk_labels(mod.preview_view)
-                self.assertTrue(any("All day" in t for t in header_texts))
+                header_texts_before = _walk_labels(mod.preview_view)
+                self.assertTrue(any("All day" in t for t in header_texts_before))
+                self.assertTrue(all(not w.get_style_context().has_class("cal-tag-pill") for w in mod.expanded_view.events_list_box.get_children()))
+
+                from src.ui.elements import UICard
                 event_buttons = [
                     ch for ch in mod.expanded_view.events_list_box.get_children()
-                    if isinstance(ch, Gtk.Button)
+                    if isinstance(ch, (Gtk.Button, UICard))
                 ]
                 total_before = len(event_buttons)
                 self.assertGreaterEqual(total_before, 3)
@@ -418,15 +432,16 @@ class CalendarUiTests(unittest.TestCase):
                     if "Multi-Day Offsite Summit" in (b.get_accessible().get_name() or "")
                 )
                 before_h = target_btn.get_preferred_height()[1]
-                target_btn.clicked()
+                target_btn._on_click() if isinstance(target_btn, UICard) else target_btn.clicked()
 
                 self.assertEqual(mod.expanded_view.focused_date, target_day)
+                self.assertIsNone(mod.expanded_view.selected_date)
                 self.assertTrue(mod.expanded_view._day_buttons[target_day].get_style_context().has_class("selected"))
                 self.assertFalse(mod.expanded_view._day_buttons[target_day + timedelta(days=1)].get_style_context().has_class("selected"))
 
                 after_buttons = [
                     ch for ch in mod.expanded_view.events_list_box.get_children()
-                    if isinstance(ch, Gtk.Button)
+                    if isinstance(ch, (Gtk.Button, UICard))
                 ]
                 self.assertEqual(len(after_buttons), total_before)
                 focused_buttons = [
@@ -435,11 +450,13 @@ class CalendarUiTests(unittest.TestCase):
                 self.assertEqual(len(focused_buttons), 1)
                 self.assertIn("Multi-Day Offsite Summit", focused_buttons[0].get_accessible().get_name() or "")
                 after_h = focused_buttons[0].get_preferred_height()[1]
-                self.assertEqual(after_h, before_h)
+                self.assertGreater(after_h, before_h)
+                focused_labels = _walk_labels(focused_buttons[0])
+                self.assertTrue(any("Convention Center Hall B" in s for s in focused_labels))
+                self.assertTrue(any("Three-day architecture review" in s for s in focused_labels))
 
                 expanded_header_labels = _walk_labels(mod.preview_view)
-                self.assertTrue(any("Multi-Day Offsite Summit" in s for s in expanded_header_labels))
-                self.assertTrue(any("Convention Center Hall B" in s for s in expanded_header_labels))
+                self.assertEqual(expanded_header_labels, header_texts_before)
             finally:
                 win.shutdown()
 

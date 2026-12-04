@@ -10,15 +10,13 @@ from typing import Any
 
 from .services.calendar import CalendarConfig
 
-DEFAULT_TOGGLE_KEYBIND = "Mod+XF86Open"
-DEFAULT_EXPAND_KEYBIND = "Mod+Shift+XF86Open"
 DEFAULT_COMPACT_HEIGHT = 28
 DEFAULT_MAX_EXPANDED_WIDTH = 500
 DEFAULT_TRANSITION_MS = 250
 DEFAULT_BORDER_WIDTH = 3
 DEFAULT_FLARE_RADIUS = 14
 DEFAULT_BUMP_WIDTH = 200
-DEFAULT_BUMP_HEIGHT = 5
+DEFAULT_BUMP_DEPTH = 5
 DEFAULT_COMPACT_PADDING_Y = 6
 DEFAULT_COMPACT_PADDING_X = 10
 DEFAULT_EXPANDED_HEADER_PADDING_Y = 6
@@ -31,6 +29,15 @@ DEFAULT_OPACITY = 0.94
 DEFAULT_BUMP_HOVER_PADDING = 8
 DEFAULT_HOVER_DELAY_MS = 120
 DEFAULT_LEAVE_DELAY_MS = 200
+DEFAULT_EDGE_MARGIN = 12
+DEFAULT_RECORDING_FILENAME_FORMAT = "Recording from %Y-%m-%d %H-%M-%S"
+DEFAULT_RECORDING_EXTENSION = "ogv"
+DEFAULT_RECORDING_COUNTDOWN_S = 3
+DEFAULT_RECORDING_OPEN_COMMAND = "xdg-open"
+DEFAULT_RECORDING_NOTIFY_ON_FINISH = True
+DEFAULT_RECORDING_OPEN_DIR_COMMAND = "xdg-open"
+DEFAULT_ELLIPSIZED_TEXT_SCROLL = "always"
+VALID_ELLIPSIZED_SCROLL_MODES = ("always", "hover", "never")
 
 VALID_EDGES = ("top", "bottom", "left", "right")
 
@@ -55,7 +62,7 @@ class EdgeTabConfig:
     margin_bottom: int = 0
     margin_left: int = 0
     bump_width: int = 100
-    bump_height: int = 5
+    bump_depth: int = 5
     hover_padding: int = DEFAULT_BUMP_HOVER_PADDING
     hover_delay_ms: int = DEFAULT_HOVER_DELAY_MS
     leave_delay_ms: int = DEFAULT_LEAVE_DELAY_MS
@@ -64,6 +71,13 @@ class EdgeTabConfig:
     max_expanded_width: int = 400
     max_expanded_height: int = 520
     opacity: float | None = None
+    edge_margin: int | None = None
+
+    def bump_pixel_size(self) -> tuple[int, int]:
+        """Return `(width_px, height_px)` accounting for horizontal vs. vertical edge orientation."""
+        if self.edge in ("left", "right"):
+            return (self.bump_depth, self.bump_width)
+        return (self.bump_width, self.bump_depth)
 
 
 WidgetPlacementConfig = EdgeTabConfig
@@ -79,11 +93,47 @@ def default_center_tab_config() -> EdgeTabConfig:
         margin_bottom=0,
         margin_left=0,
         bump_width=DEFAULT_BUMP_WIDTH,
-        bump_height=DEFAULT_BUMP_HEIGHT,
-        max_preview_width=460,
-        max_preview_height=260,
+        bump_depth=DEFAULT_BUMP_DEPTH,
+        max_preview_width=480,
+        max_preview_height=560,
         max_expanded_width=DEFAULT_MAX_EXPANDED_WIDTH,
         max_expanded_height=760,
+    )
+
+
+def default_notifications_tab_config() -> EdgeTabConfig:
+    return EdgeTabConfig(
+        enabled=True,
+        edge="top",
+        anchor="top left",
+        margin_top=0,
+        margin_right=0,
+        margin_bottom=0,
+        margin_left=360,
+        bump_width=DEFAULT_BUMP_WIDTH,
+        bump_depth=DEFAULT_BUMP_DEPTH,
+        max_preview_width=360,
+        max_preview_height=120,
+        max_expanded_width=480,
+        max_expanded_height=560,
+    )
+
+
+def default_audio_visual_tab_config() -> EdgeTabConfig:
+    return EdgeTabConfig(
+        enabled=True,
+        edge="top",
+        anchor="top right",
+        margin_top=0,
+        margin_right=360,
+        margin_bottom=0,
+        margin_left=0,
+        bump_width=DEFAULT_BUMP_WIDTH,
+        bump_depth=DEFAULT_BUMP_DEPTH,
+        max_preview_width=360,
+        max_preview_height=120,
+        max_expanded_width=480,
+        max_expanded_height=640,
     )
 
 
@@ -97,7 +147,7 @@ def default_columns_tab_config() -> EdgeTabConfig:
         margin_bottom=0,
         margin_left=48,
         bump_width=200,
-        bump_height=5,
+        bump_depth=5,
         max_preview_width=360,
         max_preview_height=180,
         max_expanded_width=400,
@@ -114,8 +164,8 @@ def default_workspaces_tab_config() -> EdgeTabConfig:
         margin_right=0,
         margin_bottom=0,
         margin_left=0,
-        bump_width=5,
-        bump_height=200,
+        bump_width=200,
+        bump_depth=5,
         max_preview_width=96,
         max_preview_height=420,
         max_expanded_width=380,
@@ -133,7 +183,7 @@ def default_services_tab_config() -> EdgeTabConfig:
         margin_bottom=0,
         margin_left=0,
         bump_width=200,
-        bump_height=5,
+        bump_depth=5,
         max_preview_width=300,
         max_preview_height=120,
         max_expanded_width=400,
@@ -150,8 +200,8 @@ def default_calendar_tab_config() -> EdgeTabConfig:
         margin_right=0,
         margin_bottom=0,
         margin_left=0,
-        bump_width=5,
-        bump_height=200,
+        bump_width=200,
+        bump_depth=5,
         max_preview_width=440,
         max_preview_height=160,
         max_expanded_width=720,
@@ -160,23 +210,44 @@ def default_calendar_tab_config() -> EdgeTabConfig:
 
 
 @dataclass(frozen=True)
-class CenterSectionsConfig:
-    """Default expand/collapse states for center island sections."""
+class AudioVisualSectionsConfig:
+    """Default expand/collapse states for Audio/Visual widget sections."""
 
     play_controls_default_open: bool = True
-    notifications_default_open: bool = True
     audio_outputs_default_open: bool = False
+    visual_display_default_open: bool = True
+
+
+CenterSectionsConfig = AudioVisualSectionsConfig
+
+
+@dataclass(frozen=True)
+class RecordingConfig:
+    """Screen recording destination, naming, countdown, opener, and notification settings."""
+
+    directory: str | None = None
+    filename_format: str = DEFAULT_RECORDING_FILENAME_FORMAT
+    extension: str = DEFAULT_RECORDING_EXTENSION
+    countdown_seconds: int = DEFAULT_RECORDING_COUNTDOWN_S
+    open_command: str = DEFAULT_RECORDING_OPEN_COMMAND
+    notify_on_finish: bool = DEFAULT_RECORDING_NOTIFY_ON_FINISH
+    open_directory_command: str = DEFAULT_RECORDING_OPEN_DIR_COMMAND
 
 
 @dataclass(frozen=True)
 class EventDurations:
-    """Default temporary and idle durations in seconds."""
+    """Default temporary and idle durations (compact_idle_ms in ms, popups in seconds)."""
 
     notification: float = 5.0
     music: float = 3.0
     volume: float = 1.5
     brightness: float = 1.5
-    compact_idle: float = 5.0
+    compact_idle_ms: int = 5000
+
+    @property
+    def compact_idle(self) -> float:
+        """Compact idle timeout in seconds."""
+        return max(0.05, float(self.compact_idle_ms) / 1000.0)
 
     def for_kind(self, kind: str) -> float:
         """Return configured timeout in seconds for a temporary event kind."""
@@ -187,15 +258,13 @@ class EventDurations:
             "brightness": self.brightness,
             "compact_idle": self.compact_idle,
         }
-        return max(0.2, float(mapping.get(kind, self.notification)))
+        return max(0.05, float(mapping.get(kind, self.notification)))
 
 
 @dataclass(frozen=True)
 class IslandConfig:
     """Runtime configuration for the dynamic island and edge widget modules."""
 
-    toggle_keybind: str = DEFAULT_TOGGLE_KEYBIND
-    expand_keybind: str = DEFAULT_EXPAND_KEYBIND
     durations: EventDurations = field(default_factory=EventDurations)
     notification_history_limit: int = 50
     max_popup_notifications: int = 4
@@ -203,7 +272,7 @@ class IslandConfig:
     suppress_popups_when_external_daemon: bool = True
     reduced_motion: bool | None = None
     battery_warning_threshold: int = 20
-    battery_critical_threshold: int = 20
+    battery_critical_threshold: int = 10
     compact_height: int = DEFAULT_COMPACT_HEIGHT
     compact_padding_y: int = DEFAULT_COMPACT_PADDING_Y
     compact_padding_x: int = DEFAULT_COMPACT_PADDING_X
@@ -219,21 +288,31 @@ class IslandConfig:
     border_width: int = DEFAULT_BORDER_WIDTH
     flare_radius: int = DEFAULT_FLARE_RADIUS
     bump_width: int = DEFAULT_BUMP_WIDTH
-    bump_height: int = DEFAULT_BUMP_HEIGHT
+    bump_depth: int = DEFAULT_BUMP_DEPTH
     bump_hover_padding: int = DEFAULT_BUMP_HOVER_PADDING
     hover_delay_ms: int = DEFAULT_HOVER_DELAY_MS
     leave_delay_ms: int = DEFAULT_LEAVE_DELAY_MS
     opacity: float = DEFAULT_OPACITY
+    edge_margin: int = DEFAULT_EDGE_MARGIN
     exclude_self_host: bool = True
-    center_sections: CenterSectionsConfig = field(default_factory=CenterSectionsConfig)
+    ellipsized_text_scroll: str = DEFAULT_ELLIPSIZED_TEXT_SCROLL
+    audio_visual_sections: AudioVisualSectionsConfig = field(default_factory=AudioVisualSectionsConfig)
     palette: dict[str, str] = field(default_factory=dict)
     center: EdgeTabConfig = field(default_factory=default_center_tab_config)
+    notifications: EdgeTabConfig = field(default_factory=default_notifications_tab_config)
+    audio_visual: EdgeTabConfig = field(default_factory=default_audio_visual_tab_config)
     columns: EdgeTabConfig = field(default_factory=default_columns_tab_config)
     workspaces: EdgeTabConfig = field(default_factory=default_workspaces_tab_config)
     services: EdgeTabConfig = field(default_factory=default_services_tab_config)
     calendar_tab: EdgeTabConfig = field(default_factory=default_calendar_tab_config)
     calendar: CalendarConfig = field(default_factory=CalendarConfig)
+    recording: RecordingConfig = field(default_factory=RecordingConfig)
     remote_hosts: tuple[RemoteHostConfig, ...] = ()
+
+    @property
+    def center_sections(self) -> AudioVisualSectionsConfig:
+        """Backwards-compatible alias for `audio_visual_sections`."""
+        return self.audio_visual_sections
 
     @property
     def compact_content_height(self) -> int:
@@ -271,6 +350,13 @@ class IslandConfig:
             260,
             self.expanded_content_width(max_width)
             - 2 * (self.card_container_padding + self.border_width),
+        )
+
+    def notification_card_width(self) -> int:
+        """Shared target width for notification cards in both center popups and notifications tab."""
+        return max(
+            280,
+            self.notification_content_width(self.notifications.max_expanded_width) - 8,
         )
 
 
@@ -321,6 +407,8 @@ def _parse_edge_tab(
     raw_section: Any,
     defaults: EdgeTabConfig,
     *,
+    global_bump_width: int | None = None,
+    global_bump_depth: int | None = None,
     global_hover_padding: int,
     global_hover_delay: int,
     global_leave_delay: int,
@@ -336,6 +424,8 @@ def _parse_edge_tab(
         default_anchor=defaults.anchor,
         edge_overridden=edge_overridden,
     )
+    fallback_bw = defaults.bump_width if global_bump_width is None else global_bump_width
+    fallback_bd = defaults.bump_depth if global_bump_depth is None else global_bump_depth
     return EdgeTabConfig(
         enabled=enabled,
         edge=edge,
@@ -344,8 +434,12 @@ def _parse_edge_tab(
         margin_right=_clamp_int(d.get("marginRight"), defaults.margin_right, minimum=0),
         margin_bottom=_clamp_int(d.get("marginBottom"), defaults.margin_bottom, minimum=0),
         margin_left=_clamp_int(d.get("marginLeft"), defaults.margin_left, minimum=0),
-        bump_width=_clamp_int(d.get("bumpWidth"), defaults.bump_width, minimum=2),
-        bump_height=_clamp_int(d.get("bumpHeight"), defaults.bump_height, minimum=2),
+        bump_width=_clamp_int(d.get("bumpWidth"), fallback_bw, minimum=2),
+        bump_depth=_clamp_int(
+            d.get("bumpDepth") if d.get("bumpDepth") is not None else d.get("bumpHeight"),
+            fallback_bd,
+            minimum=2,
+        ),
         hover_padding=_clamp_int(d.get("hoverPadding"), global_hover_padding, minimum=0),
         hover_delay_ms=_clamp_int(d.get("hoverDelayMs"), global_hover_delay, minimum=0),
         leave_delay_ms=_clamp_int(d.get("leaveDelayMs"), global_leave_delay, minimum=0),
@@ -362,6 +456,11 @@ def _parse_edge_tab(
             d.get("maxExpandedHeight"), defaults.max_expanded_height, minimum=160
         ),
         opacity=_clamp_opacity(d.get("opacity"), defaults.opacity),
+        edge_margin=(
+            _clamp_int(d.get("edgeMargin"), 0, minimum=0)
+            if d.get("edgeMargin") is not None
+            else defaults.edge_margin
+        ),
     )
 
 
@@ -398,6 +497,52 @@ def _parse_calendar_config(raw_section: Any, raw_palette: Any) -> CalendarConfig
         upcoming_limit=_clamp_int(d.get("upcomingLimit"), 25, minimum=1),
         refresh_interval_s=_clamp_int(d.get("refreshIntervalSeconds"), 60, minimum=5),
         palette=pal,
+    )
+
+
+def _parse_recording_config(raw_section: Any) -> RecordingConfig:
+    d = raw_section if isinstance(raw_section, dict) else {}
+    dir_raw = d.get("directory")
+    directory = str(dir_raw).strip() if isinstance(dir_raw, str) and dir_raw.strip() else None
+
+    fmt_raw = d.get("filenameFormat")
+    filename_format = (
+        str(fmt_raw).strip()
+        if isinstance(fmt_raw, str) and fmt_raw.strip()
+        else DEFAULT_RECORDING_FILENAME_FORMAT
+    )
+
+    ext_raw = d.get("extension")
+    ext_clean = str(ext_raw).strip().lstrip(".") if isinstance(ext_raw, str) else ""
+    extension = ext_clean or DEFAULT_RECORDING_EXTENSION
+
+    open_raw = d.get("openCommand")
+    open_command = (
+        str(open_raw).strip()
+        if isinstance(open_raw, str) and open_raw.strip()
+        else DEFAULT_RECORDING_OPEN_COMMAND
+    )
+
+    notify_raw = d.get("notifyOnFinish")
+    notify_on_finish = notify_raw if isinstance(notify_raw, bool) else DEFAULT_RECORDING_NOTIFY_ON_FINISH
+
+    dir_cmd_raw = d.get("openDirectoryCommand")
+    open_dir_command = (
+        str(dir_cmd_raw).strip()
+        if isinstance(dir_cmd_raw, str) and dir_cmd_raw.strip()
+        else DEFAULT_RECORDING_OPEN_DIR_COMMAND
+    )
+
+    return RecordingConfig(
+        directory=directory,
+        filename_format=filename_format,
+        extension=extension,
+        countdown_seconds=_clamp_int(
+            d.get("countdownSeconds"), DEFAULT_RECORDING_COUNTDOWN_S, minimum=0
+        ),
+        open_command=open_command,
+        notify_on_finish=notify_on_finish,
+        open_directory_command=open_dir_command,
     )
 
 
@@ -442,7 +587,7 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         music=_clamp_positive(raw_durations.get("music"), 3.0),
         volume=_clamp_positive(raw_durations.get("volume"), 1.5),
         brightness=_clamp_positive(raw_durations.get("brightness"), 1.5),
-        compact_idle=_clamp_positive(raw_durations.get("compactIdle"), 5.0),
+        compact_idle_ms=_clamp_int(raw_durations.get("compactIdle"), 5000, minimum=50),
     )
 
     mode = str(raw.get("notificationMode", "auto")).lower()
@@ -458,7 +603,7 @@ def load_config(config_path: str | None = None) -> IslandConfig:
     warn_threshold = _clamp_int(raw.get("batteryWarningThreshold"), 20, minimum=1)
     crit_threshold = min(
         warn_threshold,
-        _clamp_int(raw.get("batteryCriticalThreshold"), 20, minimum=1),
+        _clamp_int(raw.get("batteryCriticalThreshold"), 10, minimum=1),
     )
 
     hover_padding = _clamp_int(
@@ -472,7 +617,11 @@ def load_config(config_path: str | None = None) -> IslandConfig:
     )
     margin_top = _clamp_int(raw.get("marginTop"), 0, minimum=0)
     bump_width = _clamp_int(raw.get("bumpWidth"), DEFAULT_BUMP_WIDTH, minimum=2)
-    bump_height = _clamp_int(raw.get("bumpHeight"), DEFAULT_BUMP_HEIGHT, minimum=2)
+    bump_depth = _clamp_int(
+        raw.get("bumpDepth") if raw.get("bumpDepth") is not None else raw.get("bumpHeight"),
+        DEFAULT_BUMP_DEPTH,
+        minimum=2,
+    )
 
     base_center_defaults = default_center_tab_config()
     center_defaults = EdgeTabConfig(
@@ -484,7 +633,7 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         margin_bottom=base_center_defaults.margin_bottom,
         margin_left=base_center_defaults.margin_left,
         bump_width=bump_width,
-        bump_height=bump_height,
+        bump_depth=bump_depth,
         hover_padding=hover_padding,
         hover_delay_ms=hover_delay,
         leave_delay_ms=leave_delay,
@@ -496,13 +645,22 @@ def load_config(config_path: str | None = None) -> IslandConfig:
     center_cfg = _parse_edge_tab(
         raw.get("center"),
         center_defaults,
+        global_bump_width=bump_width,
+        global_bump_depth=bump_depth,
         global_hover_padding=hover_padding,
         global_hover_delay=hover_delay,
         global_leave_delay=leave_delay,
     )
 
+    raw_av = raw.get("audioVisual") if isinstance(raw.get("audioVisual"), dict) else (
+        raw.get("audio-visual") if isinstance(raw.get("audio-visual"), dict) else {}
+    )
     raw_center = raw.get("center") if isinstance(raw.get("center"), dict) else {}
-    raw_sections = raw_center.get("sections") if isinstance(raw_center.get("sections"), dict) else {}
+    raw_sections = (
+        raw_av.get("sections")
+        if isinstance(raw_av.get("sections"), dict)
+        else (raw_center.get("sections") if isinstance(raw_center.get("sections"), dict) else {})
+    )
 
     def _section_open(key: str, default_open: bool) -> bool:
         sec = raw_sections.get(key)
@@ -510,10 +668,10 @@ def load_config(config_path: str | None = None) -> IslandConfig:
             return sec["defaultOpen"]
         return default_open
 
-    center_sections = CenterSectionsConfig(
+    av_sections = AudioVisualSectionsConfig(
         play_controls_default_open=_section_open("playControls", True),
-        notifications_default_open=_section_open("notifications", True),
         audio_outputs_default_open=_section_open("audioOutputs", False),
+        visual_display_default_open=_section_open("visualDisplay", True),
     )
 
     raw_pal = raw.get("palette")
@@ -527,9 +685,10 @@ def load_config(config_path: str | None = None) -> IslandConfig:
     exclude_self_raw = raw.get("excludeSelfHost")
     exclude_self_host = exclude_self_raw if isinstance(exclude_self_raw, bool) else True
 
+    scroll_raw = str(raw.get("ellipsizedTextScroll") or DEFAULT_ELLIPSIZED_TEXT_SCROLL).strip().lower()
+    scroll_mode = scroll_raw if scroll_raw in VALID_ELLIPSIZED_SCROLL_MODES else DEFAULT_ELLIPSIZED_TEXT_SCROLL
+
     return IslandConfig(
-        toggle_keybind=str(raw.get("toggleKeybind") or DEFAULT_TOGGLE_KEYBIND),
-        expand_keybind=str(raw.get("expandKeybind") or DEFAULT_EXPAND_KEYBIND),
         durations=durations,
         notification_history_limit=_clamp_int(raw.get("notificationHistoryLimit"), 50, minimum=1),
         max_popup_notifications=_clamp_int(raw.get("maxPopupNotifications"), 4, minimum=1),
@@ -566,19 +725,41 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         transition_ms=_clamp_int(raw.get("transitionMs"), DEFAULT_TRANSITION_MS, minimum=0),
         border_width=_clamp_int(raw.get("borderWidth"), DEFAULT_BORDER_WIDTH, minimum=1),
         flare_radius=_clamp_int(raw.get("flareRadius"), DEFAULT_FLARE_RADIUS, minimum=2),
-        bump_width=center_cfg.bump_width,
-        bump_height=center_cfg.bump_height,
+        bump_width=bump_width,
+        bump_depth=bump_depth,
         bump_hover_padding=hover_padding,
         hover_delay_ms=hover_delay,
         leave_delay_ms=leave_delay,
         opacity=opacity_val,
+        edge_margin=_clamp_int(raw.get("edgeMargin"), DEFAULT_EDGE_MARGIN, minimum=0),
         exclude_self_host=exclude_self_host,
-        center_sections=center_sections,
+        ellipsized_text_scroll=scroll_mode,
+        audio_visual_sections=av_sections,
         palette=palette,
         center=center_cfg,
+        notifications=_parse_edge_tab(
+            raw.get("notifications"),
+            default_notifications_tab_config(),
+            global_bump_width=bump_width,
+            global_bump_depth=bump_depth,
+            global_hover_padding=hover_padding,
+            global_hover_delay=hover_delay,
+            global_leave_delay=leave_delay,
+        ),
+        audio_visual=_parse_edge_tab(
+            raw.get("audioVisual") if raw.get("audioVisual") is not None else raw.get("audio-visual"),
+            default_audio_visual_tab_config(),
+            global_bump_width=bump_width,
+            global_bump_depth=bump_depth,
+            global_hover_padding=hover_padding,
+            global_hover_delay=hover_delay,
+            global_leave_delay=leave_delay,
+        ),
         columns=_parse_edge_tab(
             raw.get("columns"),
             default_columns_tab_config(),
+            global_bump_width=bump_width,
+            global_bump_depth=bump_depth,
             global_hover_padding=hover_padding,
             global_hover_delay=hover_delay,
             global_leave_delay=leave_delay,
@@ -586,6 +767,8 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         workspaces=_parse_edge_tab(
             raw.get("workspaces"),
             default_workspaces_tab_config(),
+            global_bump_width=bump_width,
+            global_bump_depth=bump_depth,
             global_hover_padding=hover_padding,
             global_hover_delay=hover_delay,
             global_leave_delay=leave_delay,
@@ -593,6 +776,8 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         services=_parse_edge_tab(
             raw.get("services"),
             default_services_tab_config(),
+            global_bump_width=bump_width,
+            global_bump_depth=bump_depth,
             global_hover_padding=hover_padding,
             global_hover_delay=hover_delay,
             global_leave_delay=leave_delay,
@@ -600,10 +785,17 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         calendar_tab=_parse_edge_tab(
             raw.get("calendar"),
             default_calendar_tab_config(),
+            global_bump_width=bump_width,
+            global_bump_depth=bump_depth,
             global_hover_padding=hover_padding,
             global_hover_delay=hover_delay,
             global_leave_delay=leave_delay,
         ),
         calendar=_parse_calendar_config(raw.get("calendar"), raw.get("palette")),
+        recording=_parse_recording_config(
+            raw.get("recording")
+            if isinstance(raw.get("recording"), dict)
+            else raw_av.get("recording", {})
+        ),
         remote_hosts=_parse_remote_hosts(raw.get("remoteHosts")),
     )

@@ -1,10 +1,10 @@
-"""Expanded Dynamic Island sections: shared AudioCardView, CollapsibleCardListSection, MPRIS/MPD player, active audio outputs, and notification history."""
+"""Expanded Dynamic Island sections built on unified UI elements (`UICard`, `UISlider`, `UIMediaImage`, `UIDropdownList`)."""
 
 from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import gi
 
@@ -14,49 +14,36 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
 from fabric.widgets.box import Box
-from fabric.widgets.button import Button
-from fabric.widgets.eventbox import EventBox
 from fabric.widgets.image import Image
-from fabric.widgets.label import Label
-from fabric.widgets.scale import Scale
-from fabric.widgets.scrolledwindow import ScrolledWindow
 
 from ..services.audio import AudioOutputStream
 from ..services.mpd import MpdState
 from ..services.mpris import MprisSourceSummary, MprisState, format_duration_us
 from ..services.notifications import NotificationRecord, format_relative_timestamp
-from .helpers import CenteredButton, CenteredLabel, clear_box, load_app_icon, make_label, set_accessible_name
-
-
-def _enable_native_smooth_scroll(scroll: Gtk.ScrolledWindow, content: Gtk.Widget) -> None:
-    """Ensure native GTK3 smooth & kinetic trackpad scrolling propagates through child containers."""
-    mask = Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK
-    scroll.add_events(mask)
-    content.add_events(mask)
-    if (viewport := scroll.get_child()) is not None:
-        viewport.add_events(mask)
-
-
-def _forward_scale_scroll_to_list(scale: Gtk.Scale, scroll: Gtk.ScrolledWindow | None) -> None:
-    """Prevent Scale widgets inside a ScrolledWindow from hijacking vertical trackpad scrolls."""
-    if scroll is None:
-        return
-
-    def _on_scale_scroll(_w, event) -> bool:
-        try:
-            scroll.event(event.copy())
-        except Exception:
-            pass
-        return True
-
-    scale.connect("scroll-event", _on_scale_scroll)
-
+from .elements import (
+    DISMISS_ICON,
+    UIButton,
+    UICard,
+    UIDropdownList,
+    UIMediaImage,
+    UIScrollArea,
+    UISlider,
+    UIText,
+    clear_container,
+    enable_native_smooth_scroll,
+    set_accessible_name,
+)
 
 AUDIO_ART_SIZE = 46
 
 
-class AudioCardView(Box):
-    """Shared card for MPRIS, MPD, and active PipeWire/PulseAudio output streams."""
+def _enable_native_smooth_scroll(scroll: Gtk.ScrolledWindow, content: Gtk.Widget) -> None:
+    """Ensure native GTK3 smooth & kinetic trackpad scrolling propagates through child containers."""
+    enable_native_smooth_scroll(scroll, content)
+
+
+class AudioCardView(UICard):
+    """Shared media/audio card for MPRIS, MPD, and active PipeWire/PulseAudio output streams."""
 
     def __init__(
         self,
@@ -71,11 +58,11 @@ class AudioCardView(Box):
         on_art_click: Callable[[], None] | None = None,
         scroll_container: Gtk.ScrolledWindow | None = None,
         card_style_class: str | None = None,
+        fixed_width: int | None = None,
+        max_width: int | None = None,
+        max_title_chars: int = 28,
+        orientation: str = "h",
     ):
-        super().__init__(orientation="h", spacing=8, v_align="center")
-        if card_style_class:
-            self.get_style_context().add_class(card_style_class)
-
         self._show_media_controls = show_media_controls
         self._on_previous = on_previous
         self._on_play_pause = on_play_pause
@@ -85,171 +72,107 @@ class AudioCardView(Box):
         self._on_set_volume = on_set_volume
         self._on_art_click = on_art_click
 
-        self._seeking = False
-        self._updating_seek = False
-        self._vol_dragging = False
-        self._updating_vol = False
         self._has_media = False
         self._last_artwork_path: str | None = None
         self._last_app_icon_key: str | None = None
 
-        # Forced-square art/icon container shared across all audio cards
-        self.art_box = Box(name="music-art-box", h_align="center", v_align="center")
-        self.art_box.get_style_context().add_class("audio-art-box")
-        self.art_box.set_size_request(AUDIO_ART_SIZE, AUDIO_ART_SIZE)
-
-        self.art_placeholder = CenteredLabel("♪", name="music-art-placeholder", center_vertical=True)
-        self.art_placeholder.set_hexpand(True)
-        self.art_placeholder.set_vexpand(True)
-        self.art_placeholder.set_no_show_all(True)
-
-        self.art_image = Image(size=AUDIO_ART_SIZE)
-        self.art_image.set_no_show_all(True)
-
-        self.app_icon_slot = Box(h_align="center", v_align="center")
-        self.app_icon_slot.set_hexpand(True)
-        self.app_icon_slot.set_vexpand(True)
-        self.app_icon_slot.set_no_show_all(True)
-
-        self.art_box.pack_start(self.art_placeholder, True, True, 0)
-        self.art_box.pack_start(self.art_image, True, True, 0)
-        self.art_box.pack_start(self.app_icon_slot, True, True, 0)
+        # Cover-clipped rounded art/icon container
+        self.art_box = UIMediaImage(
+            size=AUDIO_ART_SIZE,
+            border_radius=10.0,
+            fit="cover",
+            draw_frame=True,
+            placeholder_text="♪",
+            placeholder_name="music-art-placeholder",
+            name="music-art-box",
+            style_classes=["audio-art-box"],
+        )
+        self.art_placeholder = self.art_box.placeholder_label
+        self.art_image = self.art_box.canvas
         self.art_placeholder.show()
-        self.art_image.hide()
-        self.app_icon_slot.hide()
 
-        self.art_button = Button(
+        self.art_button = UIButton(
+            variant="plain",
             child=self.art_box,
             style_classes=["art-btn"],
             on_clicked=lambda *_: self._handle_art_click(),
         )
         self.art_button.set_size_request(AUDIO_ART_SIZE, AUDIO_ART_SIZE)
-        self.art_button.set_can_focus(False)
-        self.art_button.set_focus_on_click(False)
-        self._sync_art_interactivity()
 
-        # Right: title, subtitle, compact stacked slider rows (time + volume)
-        self.title_lbl = make_label(
-            "Nothing playing",
-            css_class="panel-title",
-            ellipsize=True,
-            max_chars=52,
-            h_expand=True,
-        )
-        self.subtitle_lbl = make_label(
-            "",
-            css_class="panel-subtitle",
-            ellipsize=True,
-            max_chars=52,
-            h_expand=True,
-        )
-        self.subtitle_lbl.set_no_show_all(True)
-        self.subtitle_lbl.hide()
-
-        header_col = Box(
-            orientation="v",
-            spacing=0,
-            h_expand=True,
-            children=[self.title_lbl, self.subtitle_lbl],
-        )
         slider_rows: list[Gtk.Widget] = []
+        self.seek_slider: UISlider | None = None
+        self.seek_scale = None
+        self.prev_btn: UIButton | None = None
+        self.play_btn: UIButton | None = None
+        self.next_btn: UIButton | None = None
 
-        self.seek_scale: Scale | None = None
-        self.prev_btn: CenteredButton | None = None
-        self.play_btn: CenteredButton | None = None
-        self.next_btn: CenteredButton | None = None
         if show_media_controls:
-            time_icon = CenteredLabel("\uf017", css_class="slider-icon", center_vertical=True)
-            time_icon.set_size_request(16, 14)
-
-            self.seek_scale = Scale(
-                name="music-seek",
+            self.seek_slider = UISlider(
+                orientation="h",
                 value=0.0,
                 min_value=0.0,
                 max_value=1.0,
-                draw_value=False,
-                h_expand=True,
-                v_align="center",
-                style_classes=["card-slider"],
+                icon="\uf017",
+                on_change=lambda v: self._on_seek(max(0.0, min(1.0, v))) if self._on_seek else None,
+                on_release=lambda v: self._on_seek(max(0.0, min(1.0, v))) if self._on_seek else None,
+                commit_on_release=True,
+                scroll_container=scroll_container,
+                scale_name="music-seek",
+                accessible_name="Playback progress",
             )
-            self.seek_scale.set_can_focus(False)
-            self.seek_scale.set_size_request(90, -1)
-            self.seek_scale.connect("button-press-event", self._on_seek_press)
-            self.seek_scale.connect("button-release-event", self._on_seek_release)
-            self.seek_scale.connect("change-value", self._on_seek_change)
-            _forward_scale_scroll_to_list(self.seek_scale, scroll_container)
-            set_accessible_name(self.seek_scale, "Playback progress")
+            self.seek_scale = self.seek_slider.scale
 
-            self.prev_btn = CenteredButton(
+            self.prev_btn = UIButton(
                 label="⏮",
+                variant="compact",
                 center_vertical=True,
-                style_classes=["action-btn", "compact-ctrl"],
+                accessible_name="Previous track",
                 on_clicked=lambda *_: self._on_previous() if self._on_previous else None,
             )
-            self.play_btn = CenteredButton(
+            self.play_btn = UIButton(
                 label="▶",
+                variant="compact",
                 center_vertical=True,
-                style_classes=["action-btn", "compact-ctrl"],
+                accessible_name="Play or pause",
                 on_clicked=lambda *_: self._on_play_pause() if self._on_play_pause else None,
             )
-            self.next_btn = CenteredButton(
+            self.next_btn = UIButton(
                 label="⏭",
+                variant="compact",
                 center_vertical=True,
-                style_classes=["action-btn", "compact-ctrl"],
+                accessible_name="Next track",
                 on_clicked=lambda *_: self._on_next() if self._on_next else None,
             )
-            for b in (self.prev_btn, self.play_btn, self.next_btn):
-                b.set_can_focus(False)
-                b.set_focus_on_click(False)
-            set_accessible_name(self.prev_btn, "Previous track")
-            set_accessible_name(self.play_btn, "Play or pause")
-            set_accessible_name(self.next_btn, "Next track")
 
             media_row = Box(
                 orientation="h",
                 spacing=4,
                 v_align="center",
                 h_expand=True,
-                children=[time_icon, self.seek_scale, self.prev_btn, self.play_btn, self.next_btn],
+                children=[self.seek_slider, self.prev_btn, self.play_btn, self.next_btn],
             )
             slider_rows.append(media_row)
 
-        self.mute_btn = CenteredButton(
-            label="\uf028",
-            center_vertical=True,
-            style_classes=["slider-icon-btn", "audio-mute-btn"],
-            on_clicked=lambda *_: self._on_toggle_mute() if self._on_toggle_mute else None,
-        )
-        self.mute_btn.set_size_request(16, 14)
-        self.mute_btn.set_can_focus(False)
-        self.mute_btn.set_focus_on_click(False)
-
-        self.vol_scale = Scale(
-            name="audio-stream-vol",
+        self.vol_slider = UISlider(
+            orientation="h",
             value=100.0,
             min_value=0.0,
             max_value=100.0,
-            draw_value=False,
-            h_expand=True,
-            v_align="center",
-            style_classes=["card-slider", "audio-vol"],
+            icon="\uf028",
+            on_icon_click=lambda: self._on_toggle_mute() if self._on_toggle_mute else None,
+            on_change=lambda v: self._on_set_volume(max(0.0, min(150.0, v))) if self._on_set_volume else None,
+            on_release=lambda v: self._on_set_volume(max(0.0, min(150.0, v))) if self._on_set_volume else None,
+            commit_on_release=True,
+            scroll_container=scroll_container,
+            scale_name="audio-stream-vol",
+            scale_style_classes=["audio-vol"],
+            accessible_name="Output volume",
         )
-        self.vol_scale.set_can_focus(False)
-        self.vol_scale.set_size_request(90, -1)
-        self.vol_scale.connect("button-press-event", self._on_vol_press)
-        self.vol_scale.connect("button-release-event", self._on_vol_release)
-        self.vol_scale.connect("change-value", self._on_vol_change)
-        _forward_scale_scroll_to_list(self.vol_scale, scroll_container)
-        set_accessible_name(self.vol_scale, "Output volume")
-
-        vol_row = Box(
-            orientation="h",
-            spacing=4,
-            v_align="center",
-            h_expand=True,
-            children=[self.mute_btn, self.vol_scale],
-        )
-        slider_rows.append(vol_row)
+        assert self.vol_slider.icon_button is not None
+        self.mute_btn = self.vol_slider.icon_button
+        self.mute_btn.get_style_context().add_class("audio-mute-btn")
+        self.vol_scale = self.vol_slider.scale
+        slider_rows.append(self.vol_slider)
 
         controls_col = Box(
             orientation="v",
@@ -258,16 +181,24 @@ class AudioCardView(Box):
             children=slider_rows,
         )
 
-        right_col = Box(
-            orientation="v",
-            spacing=2,
-            v_align="center",
-            h_expand=True,
-            children=[header_col, controls_col],
+        classes = [card_style_class] if card_style_class else []
+        super().__init__(
+            variant="media",
+            orientation="v" if orientation == "v" else "h",
+            title="Nothing playing",
+            subtitle="",
+            leading=self.art_button,
+            body=[controls_col],
+            fixed_width=fixed_width,
+            max_width=max_width,
+            scrollable_when_capped=False,
+            style_classes=classes,
         )
-
-        self.add(self.art_button)
-        self.add(right_col)
+        self.title_lbl = self.title_label
+        self.subtitle_lbl = self.subtitle_label
+        self.title_label.set_max_width_chars(max_title_chars)
+        self.subtitle_label.set_max_width_chars(max_title_chars + 2)
+        self._sync_art_interactivity()
 
     def _sync_art_interactivity(self) -> None:
         ctx = self.art_button.get_style_context()
@@ -308,126 +239,46 @@ class AudioCardView(Box):
         self._on_art_click = on_art_click
         self._sync_art_interactivity()
 
-    def _on_seek_press(self, *_args) -> bool:
-        self._seeking = True
-        return False
-
-    def _on_seek_release(self, *_args) -> bool:
-        if self._seeking and self.seek_scale is not None:
-            self._seeking = False
-            if self._on_seek is not None:
-                self._on_seek(float(self.seek_scale.get_value()))
-        return False
-
-    def _on_seek_change(self, _scale, _scroll, value: float) -> bool:
-        if self._updating_seek:
-            return False
-        if not self._seeking and self._on_seek is not None:
-            self._on_seek(max(0.0, min(1.0, float(value))))
-        return False
-
-    def _set_seek_scale(self, fraction: float) -> None:
-        if self.seek_scale is None:
-            return
-        self._updating_seek = True
-        self.seek_scale.set_value(fraction)
-        self._updating_seek = False
-
-    def _on_vol_press(self, *_args) -> bool:
-        self._vol_dragging = True
-        return False
-
-    def _on_vol_release(self, *_args) -> bool:
-        if self._vol_dragging:
-            self._vol_dragging = False
-            if self._on_set_volume is not None:
-                self._on_set_volume(float(self.vol_scale.get_value()))
-        return False
-
-    def _on_vol_change(self, _scale, _scroll, value: float) -> bool:
-        if self._updating_vol:
-            return False
-        if not self._vol_dragging and self._on_set_volume is not None:
-            self._on_set_volume(max(0.0, min(150.0, float(value))))
-        return False
-
     def _update_visual_icon(self, *, artwork_path: str | None = None, app_icon_key: str | None = None) -> None:
         if artwork_path:
-            if artwork_path != self._last_artwork_path or not self.art_image.get_visible():
+            if artwork_path != self._last_artwork_path or self.art_placeholder.get_visible():
                 self._last_artwork_path = artwork_path
                 self._last_app_icon_key = None
-                if os.path.isfile(artwork_path):
-                    try:
-                        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-                            artwork_path, AUDIO_ART_SIZE, AUDIO_ART_SIZE, True
-                        )
-                        self.art_image.set_from_pixbuf(pb)
-                        self.art_placeholder.hide()
-                        self.app_icon_slot.hide()
-                        self.art_image.show()
-                        return
-                    except Exception:
-                        pass
+                if self.art_box.set_from_file(artwork_path):
+                    return
             else:
                 return
 
         self._last_artwork_path = None
         if app_icon_key:
-            if app_icon_key != self._last_app_icon_key or not self.app_icon_slot.get_visible():
+            if app_icon_key != self._last_app_icon_key or self.art_placeholder.get_visible():
                 self._last_app_icon_key = app_icon_key
-                clear_box(self.app_icon_slot)
-                self.app_icon_slot.add(load_app_icon(app_icon_key, size=26))
-                self.app_icon_slot.show_all()
-                self.art_image.hide()
-                self.art_placeholder.hide()
-                self.app_icon_slot.show()
+                self.art_box.set_app_icon(app_icon_key, icon_size=26)
             return
 
         self._last_app_icon_key = None
-        self.art_image.hide()
-        self.app_icon_slot.hide()
-        self.art_placeholder.show()
+        self.art_box.set_placeholder("♪")
 
     def _refresh_volume(self, audio_stream: AudioOutputStream | None) -> None:
-        mctx = self.mute_btn.get_style_context()
-        vctx = self.vol_scale.get_style_context()
-
         if audio_stream is None:
-            self.mute_btn.set_label("\uf028")
-            mctx.remove_class("muted")
-            vctx.remove_class("muted")
-            self.mute_btn.set_sensitive(False)
-            self.vol_scale.set_sensitive(False)
+            self.vol_slider.set_icon("\uf028", tooltip=None)
+            self.vol_slider.set_dimmed(False)
+            self.vol_slider.set_interactive(False)
             self.vol_scale.set_tooltip_text(None)
-            self.mute_btn.set_tooltip_text(None)
-            if not self._vol_dragging:
-                self._updating_vol = True
-                self.vol_scale.set_value(0.0)
-                self._updating_vol = False
+            self.vol_slider.set_value(0.0)
             return
 
         self.mute_btn.set_sensitive(self._on_toggle_mute is not None)
         self.vol_scale.set_sensitive(self._on_set_volume is not None)
 
         if audio_stream.muted:
-            self.mute_btn.set_label("\uf026")
-            mctx.add_class("muted")
-            vctx.add_class("muted")
-            self.mute_btn.set_tooltip_text("Unmute")
+            self.vol_slider.set_icon("\uf026", tooltip="Unmute")
+            self.vol_slider.set_dimmed(True)
         else:
-            self.mute_btn.set_label("\uf028")
-            mctx.remove_class("muted")
-            vctx.remove_class("muted")
-            self.mute_btn.set_tooltip_text("Mute")
+            self.vol_slider.set_icon("\uf028", tooltip="Mute")
+            self.vol_slider.set_dimmed(False)
 
-        if not self._vol_dragging:
-            self._updating_vol = True
-            adj = self.vol_scale.get_adjustment()
-            if audio_stream.volume > adj.get_upper():
-                adj.set_upper(150.0)
-            self.vol_scale.set_value(float(audio_stream.volume))
-            self._updating_vol = False
-
+        self.vol_slider.set_value(float(audio_stream.volume))
         vol_tip = f"{audio_stream.volume}% (Muted)" if audio_stream.muted else f"{audio_stream.volume}%"
         self.vol_scale.set_tooltip_text(vol_tip)
 
@@ -443,14 +294,14 @@ class AudioCardView(Box):
         self._sync_art_interactivity()
 
         if not has_media:
-            self.title_lbl.set_label("Nothing playing")
+            self.title_lbl.set_label("nothing playing")
             self.subtitle_lbl.set_label("")
             self.subtitle_lbl.hide()
             self._update_visual_icon()
-            self._set_seek_scale(0.0)
-            if self.seek_scale is not None:
-                self.seek_scale.set_sensitive(False)
-                self.seek_scale.set_tooltip_text(None)
+            if self.seek_slider is not None:
+                self.seek_slider.set_value(0.0)
+                self.seek_slider.set_interactive(False)
+                self.seek_slider.scale.set_tooltip_text(None)
             if self.prev_btn is not None:
                 self.prev_btn.set_sensitive(False)
             if self.play_btn is not None:
@@ -461,7 +312,7 @@ class AudioCardView(Box):
             self._refresh_volume(audio_stream)
             return
 
-        self.title_lbl.set_label(state.title or "Unknown track")
+        self.title_lbl.set_label(state.title or "unknown track")
         if state.artist:
             self.subtitle_lbl.set_label(state.artist)
             self.subtitle_lbl.show()
@@ -470,17 +321,15 @@ class AudioCardView(Box):
 
         self._update_visual_icon(artwork_path=state.artwork_path)
 
-        if not self._seeking:
+        if self.seek_slider is not None:
             frac = (state.position_us / state.length_us) if state.length_us > 0 else 0.0
-            self._set_seek_scale(max(0.0, min(1.0, frac)))
-
-        if self.seek_scale is not None:
+            self.seek_slider.set_value(max(0.0, min(1.0, frac)))
             if state.length_us > 0:
-                self.seek_scale.set_tooltip_text(
+                self.seek_slider.scale.set_tooltip_text(
                     f"{format_duration_us(state.position_us)} / {format_duration_us(state.length_us)}"
                 )
             else:
-                self.seek_scale.set_tooltip_text(None)
+                self.seek_slider.scale.set_tooltip_text(None)
 
         can_seek = getattr(state, "can_seek", True)
         can_prev = getattr(state, "can_go_previous", True)
@@ -488,8 +337,8 @@ class AudioCardView(Box):
         can_play = getattr(state, "can_play", True)
         can_pause = getattr(state, "can_pause", True)
 
-        if self.seek_scale is not None:
-            self.seek_scale.set_sensitive(can_seek and state.length_us > 0)
+        if self.seek_slider is not None:
+            self.seek_slider.set_interactive(can_seek and state.length_us > 0)
         if self.prev_btn is not None:
             self.prev_btn.set_sensitive(can_prev)
         if self.next_btn is not None:
@@ -534,6 +383,8 @@ class PlayerSectionView(Box):
         on_set_volume: Callable[[float], None] | None = None,
         on_art_click: Callable[[], None] | None = None,
         on_select_source: Callable[[str], None] | None = None,
+        card_style_class: str | None = None,
+        max_width: int | None = None,
     ):
         super().__init__(name="player-section", orientation="v", spacing=6, v_align="center")
         self._on_select_source = on_select_source
@@ -548,6 +399,8 @@ class PlayerSectionView(Box):
             on_toggle_mute=on_toggle_mute,
             on_set_volume=on_set_volume,
             on_art_click=on_art_click,
+            card_style_class=card_style_class,
+            max_width=max_width,
         )
         self.add(self.card)
 
@@ -600,7 +453,7 @@ class PlayerSectionView(Box):
         if self._on_select_source is None or len(sources) <= 1:
             if self._sources_sig is not None:
                 self._sources_sig = None
-                clear_box(self.sources_row)
+                clear_container(self.sources_row)
             self.sources_row.hide()
             return
 
@@ -611,24 +464,23 @@ class PlayerSectionView(Box):
             self.sources_row.show()
             return
         self._sources_sig = sig
-        clear_box(self.sources_row)
+        clear_container(self.sources_row)
         for src in sources:
             icon = "▶" if src.playback_status == "Playing" else "⏸"
-            classes = ["action-btn", "mpris-source-btn"]
+            classes = ["mpris-source-btn"]
             if src.playback_status == "Playing":
                 classes.append("active")
             if src.selected:
                 classes.append("selected")
-            btn = CenteredButton(
+            btn = UIButton(
                 label=f"{icon} {src.player_name}",
+                variant="action",
                 center_vertical=False,
                 style_classes=classes,
+                tooltip=f"{src.player_name}: {src.title}" if src.title else src.player_name,
+                accessible_name=f"Switch player to {src.player_name}",
                 on_clicked=lambda *_, bn=src.bus_name: self._on_select_source(bn),
             )
-            btn.set_can_focus(False)
-            tip = f"{src.player_name}: {src.title}" if src.title else src.player_name
-            btn.set_tooltip_text(tip)
-            set_accessible_name(btn, f"Switch player to {src.player_name}")
             self.sources_row.add(btn)
         self.sources_row.show_all()
         self.sources_row.show()
@@ -643,8 +495,8 @@ class PlayerSectionView(Box):
         self.card.refresh_media(state, audio_stream=audio_stream)
 
 
-class CollapsibleSection(Box):
-    """Shared collapsible section with full-header click-to-toggle and unified styling."""
+class CollapsibleSection(UIDropdownList):
+    """Shared collapsible section built on `UIDropdownList`."""
 
     def __init__(
         self,
@@ -655,98 +507,20 @@ class CollapsibleSection(Box):
         body_widget: Gtk.Widget,
         default_collapsed: bool = False,
         on_collapsed_changed: Callable[[], None] | None = None,
-        extra_header_widgets: list[Gtk.Widget] | None = None,
+        extra_header_widgets: Sequence[Gtk.Widget] = (),
+        orientation: str = "v",
     ):
-        super().__init__(name=name, orientation="v", spacing=6)
-        self.set_no_show_all(True)
-        self._collapse_label = collapse_label
-        self._body_widget = body_widget
-        self._on_collapsed_changed = on_collapsed_changed
-        self._collapsed: bool = bool(default_collapsed)
-
-        self.header_row = Box(orientation="h", spacing=4, v_align="center")
-        self.header_row.get_style_context().add_class("section-header-row")
-        self.header_title = make_label(title_text, css_class="panel-header", h_expand=True)
-        self.collapse_btn = CenteredButton(
-            label="\uf054" if self._collapsed else "\uf078",
-            center_vertical=True,
-            style_classes=["collapse-icon-btn"],
-            on_clicked=lambda *_: self.toggle_collapsed(),
+        super().__init__(
+            name=name,
+            title_text=title_text,
+            collapse_label=collapse_label,
+            body_widget=body_widget,
+            orientation="h" if orientation == "h" else "v",
+            scrollable=False,
+            default_collapsed=default_collapsed,
+            on_collapsed_changed=on_collapsed_changed,
+            extra_header_widgets=extra_header_widgets,
         )
-        self.collapse_btn.set_can_focus(False)
-        self.collapse_btn.set_focus_on_click(False)
-        set_accessible_name(
-            self.collapse_btn,
-            f"{'Expand' if self._collapsed else 'Collapse'} {collapse_label}",
-        )
-
-        self.header_row.add(self.collapse_btn)
-        self.header_row.add(self.header_title)
-        for extra in extra_header_widgets or ():
-            self.header_row.add(extra)
-
-        self.header_event_box = EventBox(
-            events=["button-press", "enter-notify", "leave-notify"],
-            child=self.header_row,
-        )
-        self.header_event_box.set_visible_window(False)
-        self.header_event_box.set_above_child(False)
-        self.header_event_box.connect("button-press-event", self._on_header_clicked)
-        self.header_event_box.connect("enter-notify-event", self._on_header_enter)
-        self.header_event_box.connect("leave-notify-event", self._on_header_leave)
-
-        self._body_widget.set_no_show_all(True)
-        self.add(self.header_event_box)
-        self.add(self._body_widget)
-        self.hide()
-
-    def _on_header_clicked(self, _widget, event) -> bool:
-        if getattr(event, "button", 1) == 1:
-            self.toggle_collapsed()
-            return True
-        return False
-
-    def _on_header_enter(self, *_args) -> bool:
-        self.header_row.get_style_context().add_class("hovered")
-        return False
-
-    def _on_header_leave(self, _widget, event) -> bool:
-        if getattr(event, "detail", None) != Gdk.NotifyType.INFERIOR:
-            self.header_row.get_style_context().remove_class("hovered")
-        return False
-
-    @property
-    def collapsed(self) -> bool:
-        return self._collapsed
-
-    def _show_body(self) -> None:
-        self._body_widget.show()
-
-    def _hide_body(self) -> None:
-        self._body_widget.hide()
-
-    def toggle_collapsed(self) -> None:
-        """Collapse or expand the section body."""
-        self._collapsed = not self._collapsed
-        if self._collapsed:
-            self.collapse_btn.set_label("\uf054")
-            set_accessible_name(self.collapse_btn, f"Expand {self._collapse_label}")
-            self._hide_body()
-        else:
-            self.collapse_btn.set_label("\uf078")
-            set_accessible_name(self.collapse_btn, f"Collapse {self._collapse_label}")
-            self._show_body()
-        if self._on_collapsed_changed is not None:
-            self._on_collapsed_changed()
-
-    def _reveal_section(self) -> None:
-        self.header_row.show_all()
-        self.header_event_box.show()
-        if self._collapsed:
-            self._hide_body()
-        else:
-            self._show_body()
-        self.show()
 
 
 class PlayControlsSectionView(CollapsibleSection):
@@ -790,8 +564,8 @@ class PlayControlsSectionView(CollapsibleSection):
         self._reveal_section()
 
 
-class CollapsibleCardListSection(CollapsibleSection):
-    """Shared collapsible scrollable card-list container for Audio Outputs and Notifications."""
+class CollapsibleCardListSection(UIDropdownList):
+    """Shared collapsible scrollable card-list container built on `UIDropdownList` + `UIScrollArea`."""
 
     def __init__(
         self,
@@ -800,46 +574,31 @@ class CollapsibleCardListSection(CollapsibleSection):
         scroll_name: str,
         title_text: str,
         collapse_label: str,
+        min_width: int | None = None,
         max_width: int = 444,
         max_height: int = 340,
+        propagate_width: bool = True,
         default_collapsed: bool = False,
         on_collapsed_changed: Callable[[], None] | None = None,
-        extra_header_widgets: list[Gtk.Widget] | None = None,
+        extra_header_widgets: Sequence[Gtk.Widget] = (),
+        orientation: str = "v",
     ):
-        self.list_box = Box(orientation="v", spacing=4)
-        self.scroll = ScrolledWindow(
-            name=scroll_name,
-            min_content_size=(max_width, 0),
-            max_content_size=(max_width, max_height),
-            style_classes=["card-list-scroll", "fabric-scroll"],
-            propagate_width=True,
-            propagate_height=True,
-            kinetic_scroll=False,
-            overlay_scroll=False,
-            h_scrollbar_policy="never",
-            v_scrollbar_policy="automatic",
-            child=self.list_box,
-        )
-        _enable_native_smooth_scroll(self.scroll, self.list_box)
-
         super().__init__(
             name=name,
+            scroll_name=scroll_name,
             title_text=title_text,
             collapse_label=collapse_label,
-            body_widget=self.scroll,
+            orientation="h" if orientation == "h" else "v",
+            scrollable=True,
+            min_width=min_width,
+            max_width=max_width,
+            max_height=max_height,
+            propagate_width=propagate_width,
             default_collapsed=default_collapsed,
             on_collapsed_changed=on_collapsed_changed,
             extra_header_widgets=extra_header_widgets,
         )
-
-    def _show_body(self) -> None:
-        self.list_box.show_all()
-        if (child := self.scroll.get_child()) is not None:
-            child.show_all()
-        self.scroll.show()
-
-    def _hide_body(self) -> None:
-        self.scroll.hide()
+        assert isinstance(self.scroll, UIScrollArea)
 
 
 class AudioOutputsSectionView(CollapsibleCardListSection):
@@ -861,11 +620,14 @@ class AudioOutputsSectionView(CollapsibleCardListSection):
             scroll_name="audio-scroll",
             title_text="AUDIO OUTPUTS",
             collapse_label="active audio outputs",
+            min_width=0,
             max_width=max_width,
             max_height=220,
+            propagate_width=False,
             default_collapsed=default_collapsed,
             on_collapsed_changed=on_collapsed_changed,
         )
+        self._max_width = max(240, int(max_width))
         self._on_toggle_mute = on_toggle_mute
         self._on_set_volume = on_set_volume
         self._on_focus_stream = on_focus_stream
@@ -874,6 +636,18 @@ class AudioOutputsSectionView(CollapsibleCardListSection):
         self._structure_sig: tuple | None = None
         self._row_cards: dict[int, AudioCardView] = {}
         self._streams_by_id: dict[int, AudioOutputStream] = {}
+
+    def _card_max_width(self) -> int:
+        return max(220, self._max_width - 16)
+
+    def set_max_width(self, max_width: int) -> None:
+        clamped = max(240, int(max_width))
+        self._max_width = clamped
+        self.scroll.set_bounds(min_width=0, max_width=clamped)
+        card_cap = self._card_max_width()
+        for card in self._row_cards.values():
+            card._max_width = card_cap
+            card.queue_resize()
 
     @staticmethod
     def _is_mpd_stream(stream: AudioOutputStream) -> bool:
@@ -905,6 +679,7 @@ class AudioOutputsSectionView(CollapsibleCardListSection):
             ),
             scroll_container=self.scroll,
             card_style_class="audio-stream-card",
+            max_width=self._card_max_width(),
         )
         card.refresh_stream(stream)
         self._row_cards[sid] = card
@@ -917,7 +692,7 @@ class AudioOutputsSectionView(CollapsibleCardListSection):
             self._structure_sig = ()
             self._streams_by_id.clear()
             self._row_cards.clear()
-            clear_box(self.list_box)
+            clear_container(self.list_box)
             self.hide()
             return
 
@@ -935,7 +710,7 @@ class AudioOutputsSectionView(CollapsibleCardListSection):
         structure_sig = tuple((s.stream_id, self._can_focus(s)) for s in active)
         if structure_sig != self._structure_sig:
             self._structure_sig = structure_sig
-            clear_box(self.list_box)
+            clear_container(self.list_box)
             self._row_cards.clear()
             for stream in active:
                 self.list_box.add(self._build_stream_card(stream))
@@ -978,7 +753,7 @@ def format_notification_meta(rec: NotificationRecord, now: float) -> str:
     rel = format_relative_timestamp(rec.timestamp, now=now)
     if rel:
         parts.append(rel)
-    return " • ".join(parts) if parts else "Notification"
+    return " • ".join(parts) if parts else "notification"
 
 
 def build_notification_card(
@@ -991,79 +766,75 @@ def build_notification_card(
     on_card_click: Callable[[], None] | None = None,
     on_text_click: Callable[[], None] | None = None,
     focusable: bool = False,
-) -> tuple[Box, Label]:
-    """Build a compact notification card shared between popup and expanded list views."""
-    card = Box(orientation="v", spacing=2, style_classes=["notif-card", f"urgency-{rec.urgency}"])
-    if focusable:
-        card.set_can_focus(True)
+    card_width: int | None = None,
+    max_height: int | None = 190,
+) -> tuple[UICard, UIText]:
+    """Build a notification `UICard` shared between popup and expanded list views."""
+    icon_widget: Gtk.Widget | None = None
+    if rec.app_icon or rec.icon_pixbuf is not None:
+        img = UIMediaImage(size=18, border_radius=4, draw_frame=False, placeholder_text="")
+        if img.set_notification_icon(rec.app_icon, icon_pixbuf=rec.icon_pixbuf):
+            icon_widget = img
 
-    left_group = Box(orientation="h", spacing=6, h_expand=True)
-    icon = load_notification_icon(rec.app_icon, size=18, icon_pixbuf=rec.icon_pixbuf)
-    if icon is not None:
-        left_group.add(icon)
-
-    meta_lbl = make_label(
-        format_notification_meta(rec, now),
-        css_class="notif-meta",
-        ellipsize=True,
-        max_chars=44,
-        h_expand=True,
-    )
-    left_group.add(meta_lbl)
-
-    btn_group = Box(orientation="h", spacing=4, h_align="end", v_align="center")
-    if can_open:
-        open_btn = CenteredButton(
-            label="Open",
-            center_vertical=True,
-            style_classes=["action-btn", "compact-ctrl"],
-            on_clicked=lambda *_, r=rec: on_open_app(r),
+    actions: list[Gtk.Widget] = []
+    if rec.on_action is not None:
+        action_text = (rec.action_label or "open").lower()
+        actions.append(
+            UIButton(
+                label=action_text,
+                variant="compact",
+                center_vertical=True,
+                accessible_name=action_text,
+                on_clicked=lambda *_, cb=rec.on_action: cb(),
+            )
         )
-        open_btn.set_can_focus(False)
-        open_btn.set_focus_on_click(False)
-        set_accessible_name(open_btn, f"Open {rec.app_name or 'application'}")
-        btn_group.add(open_btn)
-
-    dismiss_btn = CenteredButton(
-        label="✕",
-        center_vertical=True,
-        style_classes=["action-btn", "compact-ctrl", "danger"],
-        on_clicked=lambda *_, lid=rec.local_id: on_dismiss(lid),
+    elif can_open:
+        actions.append(
+            UIButton(
+                label="open",
+                variant="compact",
+                center_vertical=True,
+                accessible_name=f"open {rec.app_name or 'application'}",
+                on_clicked=lambda *_, r=rec: on_open_app(r),
+            )
+        )
+    actions.append(
+        UIButton(
+            label=DISMISS_ICON,
+            variant="compact",
+            center_vertical=True,
+            style_classes=["danger"],
+            accessible_name="dismiss notification",
+            on_clicked=lambda *_, lid=rec.local_id: on_dismiss(lid),
+        )
     )
-    dismiss_btn.set_can_focus(False)
-    dismiss_btn.set_focus_on_click(False)
-    set_accessible_name(dismiss_btn, "Dismiss notification")
-    btn_group.add(dismiss_btn)
 
-    if on_card_click is not None:
-        left_ev = EventBox(events=["button-press"], h_expand=True, child=left_group)
-        left_ev.set_visible_window(False)
-        left_ev.connect("button-press-event", lambda *_: (on_card_click(), True)[1])
-        left_widget: Gtk.Widget = left_ev
-    else:
-        left_widget = left_group
+    body_widgets: list[Gtk.Widget] = []
+    if rec.summary:
+        body_widgets.append(UIText(rec.summary, css_class="notif-summary", wrap=True, max_chars=44))
+    if rec.body:
+        body_widgets.append(UIText(rec.body, css_class="notif-body", wrap=True, max_chars=44))
 
-    top_row = Box(orientation="h", spacing=6, h_expand=True)
-    top_row.pack_start(left_widget, True, True, 0)
-    top_row.pack_end(btn_group, False, False, 0)
-    card.add(top_row)
+    click_cb = on_card_click if on_card_click is not None else on_text_click
 
-    if rec.summary or rec.body:
-        text_box = Box(orientation="v", spacing=1)
-        if rec.summary:
-            text_box.add(make_label(rec.summary, css_class="notif-summary", wrap=True, max_chars=56))
-        if rec.body:
-            text_box.add(make_label(rec.body, css_class="notif-body", wrap=True, max_chars=56))
-        click_cb = on_card_click if on_card_click is not None else on_text_click
-        if click_cb is not None:
-            text_ev = EventBox(events=["button-press"], child=text_box)
-            text_ev.set_visible_window(False)
-            text_ev.connect("button-press-event", lambda *_: (click_cb(), True)[1])
-            card.add(text_ev)
-        else:
-            card.add(text_box)
-
-    return card, meta_lbl
+    card = UICard(
+        variant="info",
+        orientation="v",
+        title=format_notification_meta(rec, now),
+        leading=icon_widget,
+        actions=actions,
+        body=body_widgets,
+        fixed_width=card_width,
+        max_height=max_height,
+        on_click=click_cb,
+        focusable=focusable,
+        spacing=2,
+        style_classes=["notif-card", f"urgency-{rec.urgency}"],
+    )
+    card.title_label.get_style_context().remove_class("panel-title")
+    card.title_label.get_style_context().add_class("notif-meta")
+    card.title_label.set_max_width_chars(34)
+    return card, card.title_label
 
 
 class NotificationsSectionView(CollapsibleCardListSection):
@@ -1081,15 +852,14 @@ class NotificationsSectionView(CollapsibleCardListSection):
         max_width: int = 444,
     ):
         # nf-fa-trash (\uf1f8) from BlexMono Nerd Font
-        self.clear_btn = CenteredButton(
+        self.clear_btn = UIButton(
             label="\uf1f8",
-            style_classes=["action-btn", "compact-ctrl", "danger"],
+            variant="compact",
+            style_classes=["danger"],
+            tooltip="Clear notification history",
+            accessible_name="Clear notification history",
             on_clicked=lambda *_: self._on_clear(),
         )
-        self.clear_btn.set_can_focus(False)
-        self.clear_btn.set_focus_on_click(False)
-        self.clear_btn.set_tooltip_text("Clear notification history")
-        set_accessible_name(self.clear_btn, "Clear notification history")
 
         super().__init__(
             name="notifications-section",
@@ -1107,13 +877,13 @@ class NotificationsSectionView(CollapsibleCardListSection):
         self._on_clear = on_clear
         self._can_open_app = can_open_app
         self._cards: list[Gtk.Widget] = []
-        self._card_items: list[tuple[NotificationRecord, Label, Gtk.Widget]] = []
+        self._card_items: list[tuple[NotificationRecord, UIText, Gtk.Widget]] = []
         self._rendered_signature: tuple[tuple[int, str, str, str], ...] | None = None
 
     def refresh(self, records: list[NotificationRecord]) -> None:
         if not records:
             self._rendered_signature = ()
-            clear_box(self.list_box)
+            clear_container(self.list_box)
             self._cards.clear()
             self._card_items.clear()
             self.clear_btn.set_sensitive(False)
@@ -1129,9 +899,6 @@ class NotificationsSectionView(CollapsibleCardListSection):
             self._reveal_section()
             return
 
-        vadj = self.scroll.get_vadjustment()
-        saved_y = vadj.get_value() if vadj is not None else 0.0
-
         focused_id: int | None = None
         toplevel = self.get_toplevel()
         focused_widget = toplevel.get_focus() if isinstance(toplevel, Gtk.Window) else None
@@ -1142,37 +909,36 @@ class NotificationsSectionView(CollapsibleCardListSection):
                     break
 
         self._rendered_signature = sig
-        clear_box(self.list_box)
-        self._cards.clear()
-        self._card_items.clear()
-        self.clear_btn.set_sensitive(True)
-
         restore_card: Gtk.Widget | None = None
-        for idx, rec in enumerate(records):
-            card, meta_lbl = self._build_card(rec, idx, now)
-            self._cards.append(card)
-            self._card_items.append((rec, meta_lbl, card))
-            self.list_box.add(card)
-            if focused_id is not None and rec.local_id == focused_id:
-                restore_card = card
 
-        self._reveal_section()
+        def _rebuild() -> None:
+            nonlocal restore_card
+            clear_container(self.list_box)
+            self._cards.clear()
+            self._card_items.clear()
+            self.clear_btn.set_sensitive(True)
+
+            for idx, rec in enumerate(records):
+                card, meta_lbl = self._build_card(rec, idx, now)
+                self._cards.append(card)
+                self._card_items.append((rec, meta_lbl, card))
+                self.list_box.add(card)
+                if focused_id is not None and rec.local_id == focused_id:
+                    restore_card = card
+
+            self._reveal_section()
+
+        assert isinstance(self.scroll, UIScrollArea)
+        self.scroll.preserve_scroll_during(_rebuild)
         if restore_card is not None:
             restore_card.grab_focus()
-        if vadj is not None and saved_y > 0.0:
-            def _restore_scroll() -> bool:
-                upper = max(0.0, vadj.get_upper() - vadj.get_page_size())
-                vadj.set_value(min(saved_y, upper))
-                return False
-
-            GLib.idle_add(_restore_scroll)
 
     def _can_open(self, rec: NotificationRecord) -> bool:
         if self._can_open_app is not None:
             return bool(self._can_open_app(rec))
         return bool(rec.desktop_entry)
 
-    def _build_card(self, rec: NotificationRecord, index: int, now: float) -> tuple[Box, Label]:
+    def _build_card(self, rec: NotificationRecord, index: int, now: float) -> tuple[UICard, UIText]:
         can_open = self._can_open(rec)
         card, meta_lbl = build_notification_card(
             rec,

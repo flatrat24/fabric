@@ -132,7 +132,7 @@ class IslandStateMachine:
     def _arm_timer(self, delay: float) -> None:
         self._cancel_timer()
         self._timer_duration = delay
-        if self.mode != IslandMode.BAR_ONLY and (self.hovered or self.focused):
+        if self.hovered or self.focused:
             return
         if delay > 0:
             self._timer_id = self.scheduler.schedule(delay, self.on_timeout)
@@ -297,22 +297,40 @@ class IslandStateMachine:
                 return
         self._emit()
 
+    def close_popups(self) -> None:
+        """Close any active popup (notification, volume, brightness, music) immediately."""
+        if self.mode not in (
+            IslandMode.BAR_ONLY,
+            IslandMode.NOTIFICATION_POPUP,
+            IslandMode.MUSIC_POPUP,
+        ):
+            return
+        self._cancel_timer()
+        self._pre_bar_state = None
+        self.popup_records.clear()
+        self.bar_kind = None
+        self.bar_payload = None
+        if self.hovered:
+            self.mode = IslandMode.COMPACT
+            self._emit()
+        else:
+            self._shrink_to_bump()
+
     # ------------------------------------------------------------------
     # Hover / focus / outside / escape
     # ------------------------------------------------------------------
     def set_hovered(self, hovered: bool) -> None:
-        """Hovering bump expands to compact time pill; hovering pauses idle/popup timers."""
+        """Hovering bump expands to compact preview; hovering pauses idle/popup timers."""
         if self.hovered == hovered:
             return
         self.hovered = hovered
 
         if hovered:
-            if self.mode != IslandMode.BAR_ONLY:
-                self._cancel_timer()
+            self._cancel_timer()
             if self.mode == IslandMode.BUMP:
                 self.mode = IslandMode.COMPACT
-        elif not self.focused and self.mode != IslandMode.BAR_ONLY:
-            if self.mode == IslandMode.COMPACT and not self.revealed_by_user:
+        elif not self.focused:
+            if self.mode == IslandMode.COMPACT:
                 self._shrink_to_bump()
                 return
             self._resume_mode_timer()
@@ -325,20 +343,19 @@ class IslandStateMachine:
         self.focused = focused
 
         if focused:
-            if self.mode != IslandMode.BAR_ONLY:
-                self._cancel_timer()
-        elif not self.hovered and self.mode != IslandMode.BAR_ONLY:
+            self._cancel_timer()
+        elif not self.hovered:
             self._resume_mode_timer()
         self._emit()
 
     def click_outside(self) -> None:
-        """Clicking outside returns expanded -> compact (and restarts 5s compact idle timer)."""
+        """Expanded island stays open on outside click (loses focus); preview/popups dismiss when unhovered."""
         if self.mode == IslandMode.EXPANDED:
+            changed = self.hovered or self.focused
             self.hovered = False
             self.focused = False
-            self.mode = IslandMode.COMPACT
-            self._arm_timer(self.config.durations.compact_idle)
-            self._emit()
+            if changed:
+                self._emit()
         elif self.mode == IslandMode.COMPACT and not self.hovered and not self.focused:
             self._shrink_to_bump()
         elif (
@@ -349,12 +366,16 @@ class IslandStateMachine:
             self.on_timeout()
 
     def press_escape(self) -> None:
-        """Escape collapses expanded -> compact, compact -> bump, popup/bar -> prior/bump."""
+        """Escape closes focused expanded -> compact/bump, compact -> bump, popup/bar -> prior/bump."""
         if self.mode == IslandMode.EXPANDED:
+            if not self.focused:
+                return
             self.focused = False
-            self.mode = IslandMode.COMPACT
-            self._arm_timer(self.config.durations.compact_idle)
-            self._emit()
+            if self.hovered:
+                self.mode = IslandMode.COMPACT
+                self._emit()
+            else:
+                self._shrink_to_bump()
             return
         if self.mode in (IslandMode.BAR_ONLY, IslandMode.NOTIFICATION_POPUP, IslandMode.MUSIC_POPUP):
             self.on_timeout()
@@ -494,6 +515,8 @@ class EdgeTabStateMachine:
         scheduler: TimerScheduler,
         hover_delay_ms: int = 120,
         leave_delay_ms: int = 200,
+        compact_idle_ms: int = 5000,
+        has_preview: bool = True,
         expandable: bool = True,
         on_change: Callable[[EdgeTabSnapshot], None] | None = None,
         on_expanded: Callable[[str], None] | None = None,
@@ -504,7 +527,9 @@ class EdgeTabStateMachine:
         self.scheduler = scheduler
         self.hover_delay_s = max(0.0, float(hover_delay_ms) / 1000.0)
         self.leave_delay_s = max(0.0, float(leave_delay_ms) / 1000.0)
-        self.expandable = expandable
+        self.compact_idle_s = max(0.05, float(compact_idle_ms) / 1000.0)
+        self.has_preview = bool(has_preview)
+        self.expandable = bool(expandable)
         self._on_change = on_change
         self._on_expanded = on_expanded
         self._on_capture_focus = on_capture_focus
@@ -515,6 +540,7 @@ class EdgeTabStateMachine:
         self.focused: bool = False
         self._hover_timer_id: int | None = None
         self._leave_timer_id: int | None = None
+        self._idle_timer_id: int | None = None
         self._focus_captured: bool = False
 
     def snapshot(self) -> EdgeTabSnapshot:
@@ -534,9 +560,15 @@ class EdgeTabStateMachine:
             self.scheduler.cancel(self._leave_timer_id)
             self._leave_timer_id = None
 
+    def _cancel_idle_timer(self) -> None:
+        if self._idle_timer_id is not None:
+            self.scheduler.cancel(self._idle_timer_id)
+            self._idle_timer_id = None
+
     def _cancel_timers(self) -> None:
         self._cancel_hover_timer()
         self._cancel_leave_timer()
+        self._cancel_idle_timer()
 
     def _capture_focus_once(self) -> None:
         if not self._focus_captured and self._on_capture_focus is not None:
@@ -558,7 +590,7 @@ class EdgeTabStateMachine:
 
     def _enter_preview(self) -> None:
         self._hover_timer_id = None
-        if not self.hovered or self.mode != EdgeTabMode.BUMP:
+        if not self.has_preview or not self.hovered or self.mode != EdgeTabMode.BUMP:
             return
         self.mode = EdgeTabMode.PREVIEW
         self._emit()
@@ -570,15 +602,23 @@ class EdgeTabStateMachine:
         if self.mode == EdgeTabMode.PREVIEW and not self.focused:
             self._collapse_to_bump(restore_focus=False)
 
+    def _commit_idle(self) -> None:
+        self._idle_timer_id = None
+        if self.hovered or self.focused:
+            return
+        if self.mode == EdgeTabMode.PREVIEW:
+            self._collapse_to_bump(restore_focus=False)
+
     def set_hovered(self, hovered: bool) -> None:
-        """Apply hover/leave hysteresis: short delay to preview, longer delay to collapse."""
+        """Apply hover/leave hysteresis: short delay to preview, configurable delay to collapse."""
         if self.hovered == hovered:
             return
         self.hovered = hovered
 
         if hovered:
             self._cancel_leave_timer()
-            if self.mode == EdgeTabMode.BUMP:
+            self._cancel_idle_timer()
+            if self.mode == EdgeTabMode.BUMP and self.has_preview:
                 self._cancel_hover_timer()
                 if self.hover_delay_s <= 0.0:
                     self.mode = EdgeTabMode.PREVIEW
@@ -593,6 +633,7 @@ class EdgeTabStateMachine:
             self._cancel_hover_timer()
             if self.mode == EdgeTabMode.PREVIEW and not self.focused:
                 self._cancel_leave_timer()
+                self._cancel_idle_timer()
                 if self.leave_delay_s <= 0.0:
                     self._collapse_to_bump(restore_focus=False)
                 else:
@@ -605,11 +646,13 @@ class EdgeTabStateMachine:
         self._emit()
 
     def set_focused(self, focused: bool) -> None:
-        """Keep EXPANDED/PREVIEW open while focused."""
+        """Track focus state; EXPANDED stays open regardless of focus loss."""
         if self.focused == focused:
             return
         self.focused = focused
-        if not focused and not self.hovered and self.mode == EdgeTabMode.PREVIEW:
+        if focused:
+            self._cancel_idle_timer()
+        elif not self.hovered and self.mode == EdgeTabMode.PREVIEW:
             self._cancel_leave_timer()
             if self.leave_delay_s <= 0.0:
                 self._collapse_to_bump(restore_focus=False)
@@ -617,14 +660,32 @@ class EdgeTabStateMachine:
             self._leave_timer_id = self.scheduler.schedule(self.leave_delay_s, self._commit_leave)
         self._emit()
 
-    def show_preview(self) -> None:
-        """Explicitly reveal the PREVIEW state (without locking EXPANDED)."""
+    def show_preview(self, *, from_user_action: bool = False) -> None:
+        """Reveal PREVIEW (or collapse to BUMP if preview is disabled).
+
+        If opened from keybind/CLI while unhovered, keeps preview visible for `compact_idle_s`.
+        If collapsed from EXPANDED while unhovered, schedules `leave_delay_s` return to BUMP.
+        """
         self._cancel_timers()
-        if self.mode == EdgeTabMode.EXPANDED:
+        if not self.has_preview:
+            if self.mode != EdgeTabMode.BUMP:
+                self._collapse_to_bump(restore_focus=(self.mode == EdgeTabMode.EXPANDED))
+            return
+        was_expanded = self.mode == EdgeTabMode.EXPANDED
+        if was_expanded:
             self.focused = False
             self._focus_captured = False
-        if self.mode != EdgeTabMode.PREVIEW:
-            self.mode = EdgeTabMode.PREVIEW
+        changed = self.mode != EdgeTabMode.PREVIEW
+        self.mode = EdgeTabMode.PREVIEW
+        if not self.hovered and not self.focused:
+            if from_user_action:
+                self._idle_timer_id = self.scheduler.schedule(self.compact_idle_s, self._commit_idle)
+            elif was_expanded:
+                if self.leave_delay_s <= 0.0:
+                    self._collapse_to_bump(restore_focus=False)
+                    return
+                self._leave_timer_id = self.scheduler.schedule(self.leave_delay_s, self._commit_leave)
+        if changed or was_expanded:
             self._emit()
 
     def hide_to_bump(self) -> None:
@@ -636,7 +697,7 @@ class EdgeTabStateMachine:
     def open_expanded(self) -> None:
         """Open EXPANDED from bump, preview, or external trigger (or PREVIEW if non-expandable)."""
         if not self.expandable:
-            self.show_preview()
+            self.show_preview(from_user_action=True)
             return
         self._cancel_timers()
         self._capture_focus_once()
@@ -651,7 +712,7 @@ class EdgeTabStateMachine:
         """Clicking bump/preview opens EXPANDED when expandable, or reveals PREVIEW."""
         if not self.expandable:
             if self.mode == EdgeTabMode.BUMP:
-                self.show_preview()
+                self.show_preview(from_user_action=False)
             return
         if self.mode in (EdgeTabMode.BUMP, EdgeTabMode.PREVIEW):
             self.open_expanded()
@@ -660,7 +721,7 @@ class EdgeTabStateMachine:
         """Explicit toggle action: EXPANDED -> BUMP (or PREVIEW <-> BUMP when non-expandable)."""
         if not self.expandable:
             if self.mode == EdgeTabMode.BUMP:
-                self.show_preview()
+                self.show_preview(from_user_action=True)
             else:
                 self._collapse_to_bump(restore_focus=False)
             return
@@ -670,16 +731,29 @@ class EdgeTabStateMachine:
             self.open_expanded()
 
     def press_escape(self) -> None:
-        """Escape closes EXPANDED/PREVIEW back to BUMP and restores focus if captured."""
+        """Escape closes EXPANDED only while focused; closes PREVIEW back to BUMP."""
         if self.mode == EdgeTabMode.BUMP:
             return
-        self._collapse_to_bump(restore_focus=(self.mode == EdgeTabMode.EXPANDED))
-
-    def click_outside(self) -> None:
-        """Outside click closes EXPANDED/PREVIEW to BUMP without stealing focus back."""
-        if self.mode == EdgeTabMode.BUMP:
+        if self.mode == EdgeTabMode.EXPANDED:
+            if not self.focused:
+                return
+            self._collapse_to_bump(restore_focus=True)
             return
         self._collapse_to_bump(restore_focus=False)
+
+    def click_outside(self) -> None:
+        """Outside click keeps EXPANDED open (clearing focus/hover); closes unhovered PREVIEW."""
+        if self.mode == EdgeTabMode.BUMP:
+            return
+        if self.mode == EdgeTabMode.EXPANDED:
+            changed = self.focused or self.hovered
+            self.focused = False
+            self.hovered = False
+            if changed:
+                self._emit()
+            return
+        if not self.hovered and not self.focused:
+            self._collapse_to_bump(restore_focus=False)
 
     def dismiss_after_action(self) -> None:
         """Dismiss tab after performing a navigation action (focus moves to target)."""
@@ -687,7 +761,7 @@ class EdgeTabStateMachine:
         self._collapse_to_bump(restore_focus=False)
 
     def collapse_from_coordinator(self) -> None:
-        """Collapse when another tab enters EXPANDED without stealing focus."""
+        """Collapse tab when explicitly requested by coordinator."""
         if self.mode != EdgeTabMode.BUMP:
             self._collapse_to_bump(restore_focus=False)
 
@@ -696,18 +770,124 @@ class EdgeTabStateMachine:
         self._cancel_timers()
 
 
+LAYER_PRIORITY_BUMP = 0
+LAYER_PRIORITY_NORMAL_PREVIEW = 1
+LAYER_PRIORITY_REGULAR_EXPANDED = 2
+LAYER_PRIORITY_HOVERED_EXPANDED = 3
+LAYER_PRIORITY_FOCUSED_EXPANDED = 4
+LAYER_PRIORITY_HOVERED_PREVIEW = 5
+
+
 class TabCoordinator:
-    """Ensures at most one tab (center or edge) is EXPANDED at any time."""
+    """Coordinates registered widgets, multiple expanded panels, and 5-tier priority z-order.
+
+    Priority ranking (highest -> lowest):
+    hovered preview > focused expanded > hovered expanded > regular expanded > normal preview.
+    """
 
     def __init__(self):
         self._tabs: dict[str, IslandStateMachine | EdgeTabStateMachine] = {}
+        self._layer_callbacks: dict[str, Callable[[bool], None]] = {}
+        self._top_tab_id: str | None = None
+        self._seq: int = 0
+        self._recency: dict[str, int] = {}
+        self._last_signatures: dict[str, tuple[str, bool, bool]] = {}
+        self._last_top_layer_id: str | None = None
+
+    @staticmethod
+    def _state_signature(machine: IslandStateMachine | EdgeTabStateMachine) -> tuple[str, bool, bool]:
+        return (machine.mode.value, bool(machine.hovered), bool(machine.focused))
+
+    @staticmethod
+    def machine_priority_tier(machine: IslandStateMachine | EdgeTabStateMachine) -> int:
+        """Compute z-order priority tier for a tab's current state."""
+        mode = machine.mode
+        hovered = bool(machine.hovered)
+        focused = bool(machine.focused)
+        if mode == EdgeTabMode.BUMP or mode == IslandMode.BUMP:
+            return LAYER_PRIORITY_BUMP
+        if mode == EdgeTabMode.EXPANDED or mode == IslandMode.EXPANDED:
+            if focused:
+                return LAYER_PRIORITY_FOCUSED_EXPANDED
+            if hovered:
+                return LAYER_PRIORITY_HOVERED_EXPANDED
+            return LAYER_PRIORITY_REGULAR_EXPANDED
+        # Preview or center transient/compact modes
+        if hovered:
+            return LAYER_PRIORITY_HOVERED_PREVIEW
+        return LAYER_PRIORITY_NORMAL_PREVIEW
+
+    def tab_priority(self, tab_id: str) -> tuple[int, int]:
+        """Return `(tier, recency)` comparison key for `tab_id`."""
+        machine = self._tabs.get(tab_id)
+        if machine is None:
+            return (LAYER_PRIORITY_BUMP, -1)
+        return (self.machine_priority_tier(machine), self._recency.get(tab_id, 0))
+
+    def prioritized_tabs(self) -> list[str]:
+        """Return all registered non-bump tab IDs sorted highest priority first."""
+        active = [
+            tid
+            for tid, machine in self._tabs.items()
+            if self.machine_priority_tier(machine) > LAYER_PRIORITY_BUMP
+        ]
+        active.sort(key=self.tab_priority, reverse=True)
+        return active
+
+    def _bump_recency(self, tab_id: str) -> None:
+        self._seq += 1
+        self._recency[tab_id] = self._seq
+
+    def _refresh_layers(self) -> None:
+        ranked = self.prioritized_tabs()
+        winner = ranked[0] if ranked else None
+        self._last_top_layer_id = winner
+        for tid, cb in list(self._layer_callbacks.items()):
+            try:
+                cb(tid == winner)
+            except Exception:
+                pass
+
+    def _on_machine_state_changed(self, tab_id: str) -> None:
+        machine = self._tabs.get(tab_id)
+        if machine is None:
+            return
+        sig = self._state_signature(machine)
+        prev = self._last_signatures.get(tab_id)
+        if sig != prev:
+            self._last_signatures[tab_id] = sig
+            self._bump_recency(tab_id)
+        self._refresh_layers()
 
     def register(self, tab_id: str, machine: IslandStateMachine | EdgeTabStateMachine) -> None:
         self._tabs[tab_id] = machine
+        self._last_signatures[tab_id] = self._state_signature(machine)
+        self._recency.setdefault(tab_id, 0)
+        if not getattr(machine, "_coord_emit_wrapped", False):
+            orig_emit = machine._emit
+
+            def _wrapped_emit(_orig=orig_emit, _tid=tab_id) -> None:
+                _orig()
+                self._on_machine_state_changed(_tid)
+
+            machine._emit = _wrapped_emit  # type: ignore[method-assign]
+            machine._coord_emit_wrapped = True  # type: ignore[attr-defined]
+        self._refresh_layers()
+
+    def register_layer_callback(self, tab_id: str, set_on_top: Callable[[bool], None]) -> None:
+        """Register a callback `set_on_top(bool)` used to raise the highest-priority widget."""
+        self._layer_callbacks[tab_id] = set_on_top
+        self._refresh_layers()
+
+    def notify_focused(self, active_tab_id: str) -> None:
+        """Record focus recency for `active_tab_id` and re-evaluate 5-tier z-order layers."""
+        self._top_tab_id = active_tab_id
+        self._bump_recency(active_tab_id)
+        self._refresh_layers()
 
     def notify_expanded(self, active_tab_id: str) -> None:
-        """Collapse any other currently EXPANDED tab cleanly."""
-        for tid, machine in self._tabs.items():
+        """Keep only one expanded widget open at a time and promote its priority."""
+        for tid, machine in list(self._tabs.items()):
             if tid == active_tab_id:
                 continue
             if isinstance(machine, IslandStateMachine):
@@ -715,15 +895,23 @@ class TabCoordinator:
                     machine.collapse_from_coordinator()
             elif machine.mode == EdgeTabMode.EXPANDED:
                 machine.collapse_from_coordinator()
+        self.notify_focused(active_tab_id)
 
-    def active_expanded_tab(self) -> str | None:
+    def active_expanded_tabs(self) -> list[str]:
+        active: list[str] = []
         for tid, machine in self._tabs.items():
             if isinstance(machine, IslandStateMachine):
                 if machine.mode == IslandMode.EXPANDED:
-                    return tid
+                    active.append(tid)
             elif machine.mode == EdgeTabMode.EXPANDED:
-                return tid
-        return None
+                active.append(tid)
+        return active
+
+    def active_expanded_tab(self) -> str | None:
+        active = self.active_expanded_tabs()
+        if self._top_tab_id in active:
+            return self._top_tab_id
+        return active[0] if active else None
 
     def collapse_all(self) -> None:
         """Collapse all registered tabs back to BUMP."""

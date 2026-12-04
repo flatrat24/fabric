@@ -16,7 +16,7 @@ def _require_gtk(testcase: unittest.TestCase):
     return Gtk
 
 
-def _pump_main_loop(max_iterations: int = 50) -> None:
+def _pump_main_loop(max_iterations: int = 250) -> None:
     """Drain pending GLib sources so deferred (idle) UI work runs."""
     from gi.repository import GLib
 
@@ -290,10 +290,15 @@ class UiWidgetTests(unittest.TestCase):
 
         from src.config import load_config
         from src.services.audio import AudioOutputStream
+        from src.services.display import DisplaySnapshot, OutputInfo
         from src.services.mpris import MprisState
         from src.services.niri import NiriIntegration
         from src.services.notifications import NotificationRecord
+        from src.state import IslandMode, TabCoordinator
+        from src.ui.audio_visual_tab import AudioVisualModule
         from src.ui.island import DynamicIslandWindow
+        from src.ui.notifications_tab import NotificationsModule
+        from src.ui.shell import IslandModuleWindow
         from src.ui.transient import BarOnlyView
 
         bar = BarOnlyView()
@@ -303,22 +308,50 @@ class UiWidgetTests(unittest.TestCase):
 
         cfg = load_config("/nonexistent")
         niri = NiriIntegration(start_stream=False)
-        isl = DynamicIslandWindow(cfg, niri=niri)
+        coord = TabCoordinator()
+        opened_targets: list[str] = []
+        isl = DynamicIslandWindow(
+            cfg,
+            niri=niri,
+            coordinator=coord,
+            on_open_notifications=lambda: opened_targets.append("notifications"),
+            on_open_audio_visual=lambda: opened_targets.append("audio-visual"),
+        )
+        notif_mod = NotificationsModule(notif_service=isl.notif_service)
+        av_mod = AudioVisualModule(
+            mpris_service=isl.mpris_service,
+            mpd_service=isl.mpd_service,
+            audio_outputs_service=isl.audio_outputs_service,
+            feedback=isl.feedback,
+        )
+        notif_win = IslandModuleWindow(module=notif_mod, config=cfg, tab_config=cfg.notifications, niri=niri, coordinator=coord)
+        av_win = IslandModuleWindow(module=av_mod, config=cfg, tab_config=cfg.audio_visual, niri=niri, coordinator=coord)
         try:
-            # Play controls + notifications start open, audio outputs starts collapsed.
-            exp_children = isl.center_module.sections_box.get_children()
-            self.assertLess(exp_children.index(isl.play_controls_view), exp_children.index(isl.notif_view))
-            self.assertLess(exp_children.index(isl.notif_view), exp_children.index(isl.audio_outputs_view))
-            self.assertFalse(isl.play_controls_view.collapsed)
-            self.assertFalse(isl.notif_view.collapsed)
-            self.assertTrue(isl.audio_outputs_view.collapsed)
+            # Center is preview + popup only; popups route clicks to Notifications / Audio-Visual.
+            self.assertFalse(isl.center_module.expandable)
+            isl.state.trigger_event("volume", {"percentage": 45, "muted": False})
+            isl.center_module._on_bar_clicked_to_expand()
+            isl.state.trigger_event("notification", {"record": NotificationRecord(9, None, "App", "Sum", "Body", urgency="normal", timestamp=1000.0)})
+            isl.center_module._on_notification_clicked_to_expand()
+            self.assertEqual(opened_targets, ["audio-visual", "notifications"])
+
+            # Notifications widget expands directly to scrollable list (no dropdown) and previews unread + latest summary.
+            self.assertEqual(len(notif_mod.preview_view.get_children()), 3)
+
+            # Audio/Visual expanded has Play Controls (open), Audio Outputs (collapsed), and Visual Display (open).
+            exp_children = av_mod.sections_box.get_children()
+            self.assertLess(exp_children.index(av_mod.play_controls_view), exp_children.index(av_mod.audio_outputs_view))
+            self.assertLess(exp_children.index(av_mod.audio_outputs_view), exp_children.index(av_mod.visual_display_view))
+            self.assertFalse(av_mod.play_controls_view.collapsed)
+            self.assertTrue(av_mod.audio_outputs_view.collapsed)
+            self.assertFalse(av_mod.visual_display_view.collapsed)
 
             # Clicking anywhere on the section header row toggles collapse.
             from types import SimpleNamespace
-            isl.play_controls_view._on_header_clicked(isl.play_controls_view.header_event_box, SimpleNamespace(button=1))
-            self.assertTrue(isl.play_controls_view.collapsed)
-            isl.play_controls_view._on_header_clicked(isl.play_controls_view.header_event_box, SimpleNamespace(button=1))
-            self.assertFalse(isl.play_controls_view.collapsed)
+            av_mod.play_controls_view._on_header_clicked(av_mod.play_controls_view.header_event_box, SimpleNamespace(button=1))
+            self.assertTrue(av_mod.play_controls_view.collapsed)
+            av_mod.play_controls_view._on_header_clicked(av_mod.play_controls_view.header_event_box, SimpleNamespace(button=1))
+            self.assertFalse(av_mod.play_controls_view.collapsed)
 
             streams = (AudioOutputStream(5, "Firefox", "Clip", "", "firefox", 65, True, True),)
             isl.notif_service.history.append(
@@ -332,6 +365,9 @@ class UiWidgetTests(unittest.TestCase):
                     timestamp=1000.0,
                 )
             )
+            notif_mod.refresh_from_service()
+            self.assertEqual(notif_mod.preview_view.count_pill.label.get_label(), "1")
+
             with (
                 patch.object(
                     isl.mpris_service,
@@ -341,35 +377,47 @@ class UiWidgetTests(unittest.TestCase):
                 patch.object(isl.audio_outputs_service, "get_streams", return_value=streams),
                 patch.object(isl.audio_outputs_service, "get_all_streams", return_value=streams),
             ):
-                isl._sync_expanded_sections()
-                self.assertIsNotNone(isl.player_view.card.seek_scale)
-                self.assertIsNotNone(isl.player_view.card.vol_scale)
-                self.assertEqual(isl.player_view.card.vol_scale.get_value(), 65.0)
-                self.assertTrue(isl.player_view.card.vol_scale.get_style_context().has_class("muted"))
+                av_mod.sync_sections()
+                self.assertIsNotNone(av_mod.player_view.card.seek_scale)
+                self.assertIsNotNone(av_mod.player_view.card.vol_scale)
+                self.assertEqual(av_mod.player_view.card.vol_scale.get_value(), 65.0)
+                self.assertTrue(av_mod.player_view.card.vol_scale.get_style_context().has_class("muted"))
                 # Horizontal separators remain visible between sections even when collapsed.
-                self.assertTrue(isl.section_divider.get_visible())
-                self.assertTrue(isl.audio_divider.get_visible())
+                self.assertTrue(av_mod.audio_divider.get_visible())
+                self.assertTrue(av_mod.visual_divider.get_visible())
 
-                isl.notif_view.collapse_btn.clicked()
-                self.assertTrue(isl.notif_view.collapsed)
-                self.assertTrue(isl.section_divider.get_visible())
-                self.assertTrue(isl.audio_divider.get_visible())
-
-                # Expanding uses full configured width without clipping expanded children once settled.
-                isl.state.open_expanded()
-                isl._cancel_anim_ticks()
-                isl._style_end_us = 0
-                isl._size_end_us = 0
-                isl._apply_style_frame(0, final=True)
-                isl._sync_window_size()
-                while Gtk.events_pending():
-                    Gtk.main_iteration()
-                self.assertEqual(
-                    isl.expanded_width_clip.get_allocation().x,
-                    isl.expanded_revealer.get_allocation().x,
+                # Visual Display section renders one card per display directly inside body_box.
+                av_mod.visual_display_view.refresh_display(
+                    DisplaySnapshot(
+                        outputs=(OutputInfo("eDP-1", width=1920, height=1080, refresh_hz=60.0, is_focused=True),),
+                        recording=True,
+                        recording_output="eDP-1",
+                        recording_path="/tmp/rec.mp4",
+                        recording_elapsed_s=5,
+                        recorder_available=True,
+                    )
                 )
-                self.assertEqual(isl.get_preferred_width()[0], cfg.max_expanded_width)
+                card_dp = av_mod.visual_display_view.display_cards["eDP-1"]
+                self.assertIn(card_dp, av_mod.visual_display_view.body_box.get_children())
+                self.assertTrue(card_dp.rec_dot.get_visible())
+                self.assertEqual(card_dp.primary_btn.get_label(), "stop")
+
+                # Exclusive expanded view: opening a second expanded widget collapses the first; focused border updates cleanly.
+                notif_win.open_expanded_from_action()
+                self.assertEqual(coord.active_expanded_tabs(), ["notifications"])
+                self.assertTrue(notif_win.shell.get_style_context().has_class("focused"))
+                av_win.open_expanded_from_action()
+                self.assertEqual(coord.active_expanded_tabs(), ["audio-visual"])
+                self.assertEqual(notif_win.state.mode.value, "bump")
+                self.assertEqual(av_win.layer.name, "OVERLAY")
+                self.assertEqual(notif_win.layer.name, "TOP")
+                self.assertTrue(av_win.shell.get_style_context().has_class("focused"))
+                av_win.state.click_outside()
+                self.assertEqual(av_win.state.mode.value, "expanded")
+                self.assertFalse(av_win.shell.get_style_context().has_class("focused"))
         finally:
+            av_win.shutdown()
+            notif_win.shutdown()
             isl.shutdown()
 
     def test_unified_shell_supports_all_four_edges_and_cairo_drawing(self):
@@ -402,8 +450,8 @@ class UiWidgetTests(unittest.TestCase):
             tc = EdgeTabConfig(
                 edge=edge,
                 anchor=edge,
-                bump_width=100 if edge in ("top", "bottom") else 6,
-                bump_height=6 if edge in ("top", "bottom") else 90,
+                bump_width=100 if edge in ("top", "bottom") else 90,
+                bump_depth=6,
             )
             cfg = IslandConfig(reduced_motion=False, transition_ms=150)
             niri = NiriIntegration(start_stream=False)
@@ -455,24 +503,25 @@ class UiWidgetTests(unittest.TestCase):
         import time
         from src.config import IslandConfig
         from src.services.notifications import NotificationRecord
-        from src.ui.modules import NotificationsSectionView
+        from src.ui.notifications_tab import NotificationsExpandedView
         from src.ui.transient import MultiNotificationPopupView
 
         cfg = IslandConfig()
-        width = cfg.notification_content_width(cfg.max_expanded_width)
+        width = cfg.expanded_content_width(cfg.notifications.max_expanded_width)
+        card_width = cfg.notification_card_width()
         popup = MultiNotificationPopupView(
             on_expand=lambda: None,
             on_open_app=lambda _r: None,
             on_dismiss=lambda _lid: None,
             can_open_app=lambda r: bool(r.desktop_entry),
-            popup_width=width,
+            popup_width=card_width,
         )
-        section = NotificationsSectionView(
+        section = NotificationsExpandedView(
             on_open_app=lambda _r: None,
             on_dismiss=lambda _lid: None,
-            on_clear=lambda: None,
             can_open_app=lambda r: bool(r.desktop_entry),
             max_width=width,
+            card_width=card_width,
         )
 
         rec = NotificationRecord(
@@ -480,8 +529,8 @@ class UiWidgetTests(unittest.TestCase):
             external_id=107,
             app_name="Signal",
             app_icon="",
-            summary="Build notification height test",
-            body="Second line of text to ensure identical wrapping and button heights.",
+            summary="Build notification height test with long wrapping summary header",
+            body="Second and third line of text to ensure identical wrapping, width matching, and vertical fit inside popup and drawer.",
             desktop_entry="signal-desktop",
             urgency="normal",
             timestamp=time.time(),
@@ -489,8 +538,11 @@ class UiWidgetTests(unittest.TestCase):
         popup.show_notifications((rec,))
         section.refresh([rec])
 
-        popup_card = popup.get_children()[0]
+        popup_card = popup.cards_box.get_children()[0]
         section_card = section.list_box.get_children()[0]
+        self.assertEqual(popup_card.get_preferred_width(), (card_width, card_width))
+        self.assertEqual(section_card.get_preferred_width(), (card_width, card_width))
+        self.assertLessEqual(popup.get_preferred_width()[1], card_width)
         p_min, p_nat = popup_card.get_preferred_height()
         s_min, s_nat = section_card.get_preferred_height()
         self.assertEqual(p_min, s_min)
@@ -578,12 +630,24 @@ class UiWidgetTests(unittest.TestCase):
         win = IslandModuleWindow(module=mod, config=cfg, tab_config=tab_cfg, niri=niri)
         try:
             win.open_expanded_from_action()
+            win.state.set_hovered(True)
             self.assertEqual(win.state.mode, EdgeTabMode.EXPANDED)
-            self.assertTrue(win._on_top_click(win.top_click_box, SimpleNamespace(button=1)))
+            # Clicking the background/padding of the services header collapses expanded -> preview.
+            self.assertTrue(win._on_shell_click(win.event_box, SimpleNamespace(button=1)))
             # The collapse is deferred out of the press handler; it must land on the
             # next main-loop pass without any pointer movement.
             self.assertEqual(win.state.mode, EdgeTabMode.EXPANDED)
             _pump_main_loop()
+            self.assertEqual(win.state.mode, EdgeTabMode.PREVIEW)
+
+            # Clicking the active service's button also collapses back to preview.
+            win.open_expanded_from_action()
+            win.state.set_hovered(True)
+            mod.prepare_expand()
+            assert mod.details is not None
+            sel = mod.details.selected_key
+            assert sel is not None
+            mod._on_select_service(sel)
             self.assertEqual(win.state.mode, EdgeTabMode.PREVIEW)
         finally:
             win.shutdown()
@@ -605,6 +669,7 @@ class UiWidgetTests(unittest.TestCase):
         win = IslandModuleWindow(module=mod, config=cfg, tab_config=tab_cfg, niri=niri)
         try:
             win.open_expanded_from_action()
+            win.state.set_hovered(True)
             with patch.object(mod, "on_before_preview") as before_preview:
                 win._on_top_click(win.top_click_box, SimpleNamespace(button=1))
                 _pump_main_loop()
@@ -612,6 +677,553 @@ class UiWidgetTests(unittest.TestCase):
             self.assertEqual(win.state.mode, EdgeTabMode.PREVIEW)
         finally:
             win.shutdown()
+
+    def test_centered_bump_anchoring_header_focus_and_window_previews(self):
+        gtk = _require_gtk(self)
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from src.config import EdgeTabConfig, IslandConfig
+        from src.services.niri import NiriIntegration, NiriState, WindowInfo, WorkspaceInfo
+        from src.state import EdgeTabMode
+        from src.ui.calendar_tab import CalendarModule
+        from src.ui.columns_tab import ColumnsModule
+        from src.ui.notifications_tab import NotificationsModule
+        from src.ui.shell import IslandModuleWindow
+
+        # 1. Dynamic center-of-bump anchoring + configurable edge_margin clamping (1920x1080 display)
+        cfg = IslandConfig(reduced_motion=False, transition_ms=150, edge_margin=14)
+        niri = NiriIntegration(start_stream=False)
+
+        notif_mod = NotificationsModule()
+        notif_win = IslandModuleWindow(
+            module=notif_mod,
+            config=cfg,
+            tab_config=EdgeTabConfig(edge="top", anchor="top left", margin_left=360, bump_width=200, hover_padding=8),
+            niri=niri,
+        )
+        col_mod = ColumnsModule()
+        col_win = IslandModuleWindow(
+            module=col_mod,
+            config=cfg,
+            tab_config=EdgeTabConfig(edge="top", anchor="top left", margin_left=48, bump_width=200, hover_padding=8),
+            niri=niri,
+        )
+        cal_mod = CalendarModule()
+        cal_win = IslandModuleWindow(
+            module=cal_mod,
+            config=cfg,
+            tab_config=EdgeTabConfig(edge="right", anchor="top right", margin_top=48, bump_width=200, hover_padding=8),
+            niri=niri,
+        )
+        try:
+            with patch.object(notif_win, "_get_monitor_size", return_value=(1920, 1080)):
+                # Bump center = 360 + 100 = 460; expanded width 480 expands symmetrically to x = 460 - 240 = 220
+                self.assertEqual(notif_win._margin_tuple_for_hp(0, size=(480, 120)), (0, 0, 0, 220))
+            with patch.object(col_win, "_get_monitor_size", return_value=(1920, 1080)):
+                # Bump center = 48 + 100 = 148; width 400 -> 148 - 200 = -52 -> clamps to edge_margin=14
+                self.assertEqual(col_win._margin_tuple_for_hp(0, size=(400, 40)), (0, 0, 0, 14))
+                # Width 240 expands symmetrically: 148 - 120 = 28 >= 14
+                self.assertEqual(col_win._margin_tuple_for_hp(0, size=(240, 40)), (0, 0, 0, 28))
+            with patch.object(cal_win, "_get_monitor_size", return_value=(1920, 1080)):
+                # Vertical edge bump center = 48 + 100 = 148; height 420 -> clamps top margin to 14
+                self.assertEqual(cal_win._margin_tuple_for_hp(0, size=(420, 420)), (14, 0, 0, 0))
+
+            # 2. Header click on preview_click_box expands Notifications & Calendar and ALWAYS retains focus
+            assert notif_win.preview_click_box is not None
+            notif_win.show_preview_from_action()
+            self.assertTrue(notif_win._on_top_click(notif_win.preview_click_box, SimpleNamespace(button=1)))
+            self.assertEqual(notif_win.state.mode, EdgeTabMode.EXPANDED)
+            self.assertTrue(notif_win.state.focused)
+            self.assertTrue(notif_win.shell.get_style_context().has_class("focused"))
+            # Transient inactive/focus-out glitch during compositor grace window must NOT strip focus
+            self.assertFalse(notif_win._check_focus_left())
+            self.assertFalse(notif_win._check_click_outside())
+            self.assertTrue(notif_win.state.focused)
+
+            cal_win.show_preview_from_action()
+            cal_win._on_top_click(cal_win.top_click_box, SimpleNamespace(button=1))
+            self.assertEqual(cal_win.state.mode, EdgeTabMode.EXPANDED)
+            self.assertTrue(cal_win.state.focused)
+
+            # 3. Columns window hover previews work immediately on PREVIEW without animation-lock block,
+            # use left/top-justified icons (`bar_align="start"`), keep FixedWidth min==nat, and preserve shell origin under hover.
+            w1 = WindowInfo(42, "Editor", "helix", 101, 1, True, False, False, 1, 1)
+            st = NiriState(
+                workspaces={1: WorkspaceInfo(1, 1, None, "eDP-1", True, True, False, 42, (w1,))},
+                windows={42: w1},
+                focused_output="eDP-1",
+            )
+            col_mod.refresh(st)
+            col_win.show_preview_from_action()
+            self.assertFalse(col_win._anim_interaction_locked)
+            self.assertFalse(col_win.top_click_box.get_above_child())
+            assert col_mod.view is not None
+            self.assertEqual(col_mod.view.bar._bar_align, "start")
+            self.assertEqual(col_mod.view.bar.icons_row.get_halign(), gtk.Align.START)
+            self.assertEqual(col_mod.view.bar.preview_card.get_preferred_width(), (240, 240))
+            btn = col_mod.view.bar._win_buttons[42]
+            icon_widget = btn.get_child()
+            self.assertIsNone(getattr(icon_widget, "overlay", None))
+            with patch.object(col_win, "_get_monitor_size", return_value=(1920, 1080)):
+                col_win._last_window_size = (84, 48)
+                col_win._applied_margin_tuple = (0, 0, 0, 106)
+                col_mod.view.bar._on_win_enter(42)
+                self.assertEqual(col_mod.view.bar._hovered_win_id, 42)
+                self.assertTrue(col_mod.view.bar.preview_revealer.get_visible())
+                self.assertTrue(col_mod.is_hover_preview_active())
+                # Active hover preview keeps shell_x anchored so left-justified buttons stay under cursor
+                self.assertEqual(col_win._margin_tuple_for_hp(0, size=(294, 110)), (0, 0, 0, 106))
+        finally:
+            cal_win.shutdown()
+            col_win.shutdown()
+            notif_win.shutdown()
+
+    def test_preview_click_dedup_stacked_av_and_smooth_expand_transition(self):
+        gtk = _require_gtk(self)
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from gi.repository import Gdk
+        from src.config import EdgeTabConfig, IslandConfig
+        from src.services.audio import AudioOutputStream
+        from src.services.niri import NiriIntegration
+        from src.state import EdgeTabMode
+        from src.ui.audio_visual_tab import AudioVisualModule, AudioVisualPreviewView
+        from src.ui.notifications_tab import NotificationsModule
+        from src.ui.services_tab import ServicesModule
+        from src.ui.shell import IslandModuleWindow
+
+        # 1. AudioVisualPreviewView summarizes active outputs without volume parentheses, calls MPD 'mpd', and omits speaker icon
+        av_pre = AudioVisualPreviewView()
+        self.assertFalse(hasattr(av_pre, "status_lbl"))
+        av_pre.refresh(
+            (
+                AudioOutputStream(1, "Firefox", "Track", "", "firefox", 70, False, True),
+                AudioOutputStream(2, "Spotify", "Song", "", "spotify", 45, True, True),
+                AudioOutputStream(3, "IdleApp", "Paused", "", "mpv", 80, False, False),
+            )
+        )
+        self.assertEqual(av_pre.count_pill.label.get_label(), "2")
+        self.assertEqual(av_pre.summary_lbl.get_text(), "Firefox, Spotify")
+
+        av_pre.refresh((AudioOutputStream(4, "Music Player Daemon", "MutedTrack", "", "mpd", 50, True, True),))
+        self.assertEqual(av_pre.count_pill.label.get_label(), "1")
+        self.assertEqual(av_pre.summary_lbl.get_text(), "mpd")
+
+        av_pre.refresh(())
+        self.assertEqual(av_pre.count_pill.label.get_label(), "0")
+        self.assertEqual(av_pre.summary_lbl.get_text(), "no active audio outputs")
+
+        # 1b. System controls box lives inside AV header (hidden on preview, shown below header on expand: brightness then volume)
+        mock_fb = MagicMock()
+        mock_fb.has_backlight = True
+        mock_fb.get_brightness.return_value = 60
+        mock_fb.get_volume.return_value = (45, False)
+        sys_mod = AudioVisualModule(feedback=mock_fb)
+        cfg = IslandConfig()
+        niri = NiriIntegration()
+        sys_win = IslandModuleWindow(
+            module=sys_mod,
+            config=IslandConfig(reduced_motion=True),
+            tab_config=EdgeTabConfig(edge="top", anchor="top right", bump_width=200),
+            niri=niri,
+        )
+        try:
+            assert sys_mod.sections_box is not None and sys_mod.preview_view is not None
+            sec_kids = sys_mod.sections_box.get_children()
+            self.assertIs(sec_kids[0], sys_mod.play_controls_view)
+            sys_ctrl = sys_mod.preview_view.system_controls
+            self.assertNotIn(sys_ctrl, sec_kids)
+            # Preview hides sliders; expanding reveals them and allows slider interaction.
+            sys_win.show_preview_from_action()
+            self.assertFalse(sys_ctrl.get_visible())
+            sys_win.open_expanded_from_action()
+            self.assertTrue(sys_ctrl.get_visible())
+            self.assertFalse(sys_win.top_click_box.get_above_child())
+
+            sys_rows = sys_ctrl.get_children()
+            self.assertEqual(
+                [w.get_name() for w in sys_rows],
+                ["brightness-slider-row", "system-volume-row"],
+            )
+            assert sys_ctrl.brightness_slider is not None
+            self.assertEqual(sys_ctrl.brightness_slider.get_value(), 60.0)
+            self.assertEqual(sys_ctrl.volume_slider.get_value(), 45.0)
+            sys_mod.on_volume_changed(30, True)
+            self.assertEqual(sys_ctrl.volume_slider.get_value(), 30.0)
+            self.assertEqual(sys_ctrl.volume_pct_lbl.get_text(), "30%")
+            self.assertTrue(sys_ctrl.volume_slider.scale.get_style_context().has_class("muted"))
+            assert sys_ctrl.volume_slider.icon_button is not None
+            sys_ctrl.volume_slider.icon_button.clicked()
+            mock_fb.toggle_mute.assert_called_once()
+        finally:
+            sys_win.shutdown()
+
+        # 2. Gdk-like preview click events with timestamp & root coords must NOT be swallowed by dedup
+        av_win = IslandModuleWindow(
+            module=AudioVisualModule(),
+            config=cfg,
+            tab_config=EdgeTabConfig(edge="top", anchor="top right", bump_width=200, hover_padding=8),
+            niri=niri,
+        )
+        notif_win = IslandModuleWindow(
+            module=NotificationsModule(),
+            config=cfg,
+            tab_config=EdgeTabConfig(edge="top", anchor="top left", bump_width=200, hover_padding=8),
+            niri=niri,
+        )
+        svc_mod = ServicesModule()
+        svc_win = IslandModuleWindow(
+            module=svc_mod,
+            config=cfg,
+            tab_config=EdgeTabConfig(edge="top", anchor="top right", bump_width=200, hover_padding=8),
+            niri=niri,
+        )
+        try:
+            av_win.show_preview_from_action()
+            ev_av = SimpleNamespace(button=1, time=101, x_root=500.0, y_root=22.0)
+            self.assertTrue(av_win._on_top_click(av_win.top_click_box, ev_av))
+            self.assertEqual(av_win.state.mode, EdgeTabMode.EXPANDED)
+
+            notif_win.show_preview_from_action()
+            assert notif_win.preview_click_box is not None
+            ev_notif = SimpleNamespace(button=1, time=102, x_root=300.0, y_root=24.0)
+            self.assertTrue(notif_win._on_top_click(notif_win.preview_click_box, ev_notif))
+            self.assertEqual(notif_win.state.mode, EdgeTabMode.EXPANDED)
+
+            svc_win.show_preview_from_action()
+            assert svc_win.preview_click_box is not None
+            ev_svc = SimpleNamespace(button=1, time=103, x_root=700.0, y_root=24.0)
+            self.assertTrue(svc_win._on_top_click(svc_win.preview_click_box, ev_svc))
+            self.assertEqual(svc_win.state.mode, EdgeTabMode.EXPANDED)
+
+            # 3. Preview -> Expanded smoothly targets live expanded cross size without end-of-tx snap
+            notif_win.show_preview_from_action()
+            notif_win._transition_ms = 200
+            notif_win._reduced_motion = False
+            with patch.object(notif_win, "_current_cross_hint", return_value=240.0), patch.object(
+                notif_win, "_expanded_target_cross", return_value=200.0
+            ):
+                notif_win.open_expanded_from_action()
+                self.assertEqual(notif_win._anim_from_expand_cross, 240.0)
+                self.assertEqual(notif_win._anim_to_expand_cross, 200.0)
+                # Mid-way should interpolate below 240 (not frozen at max(240, 200))
+                mid_us = notif_win._style_start_us + 100_000
+                notif_win._apply_style_frame(mid_us, final=False)
+                self.assertLess(notif_win._applied_expand_cross, 240)
+                self.assertGreater(notif_win._applied_expand_cross, 200)
+                # Final frame arrives directly at 200 without overshoot/snap
+                notif_win._apply_style_frame(notif_win._style_end_us, final=False)
+                self.assertEqual(notif_win._applied_expand_cross, 200)
+        finally:
+            svc_win.shutdown()
+            notif_win.shutdown()
+            av_win.shutdown()
+
+    def test_visual_display_countdown_finished_open_and_notification_action(self):
+        _require_gtk(self)
+        from pathlib import Path
+        from unittest.mock import patch
+        from src.config import EdgeTabConfig, IslandConfig, RecordingConfig
+        from src.services.display import DisplaySnapshot, OutputInfo
+        from src.services.niri import NiriIntegration
+        from src.services.notifications import NotificationService
+        from src.ui.audio_visual_tab import AudioVisualModule
+        from src.ui.notifications_tab import NotificationsModule
+        from src.ui.shell import IslandModuleWindow
+
+        opened_targets: list[list[str]] = []
+        cfg = IslandConfig(
+            recording=RecordingConfig(
+                directory="/tmp/recdir",
+                filename_format="Recording from %Y",
+                extension="ogv",
+                countdown_seconds=3,
+                open_command="mpv",
+                notify_on_finish=True,
+                open_directory_command="thunar",
+            )
+        )
+        niri = NiriIntegration()
+        notif_srv = NotificationService(mode="daemon")
+        notif_srv.owns_daemon = True
+        av_mod = AudioVisualModule(notif_service=notif_srv)
+        notif_mod = NotificationsModule(notif_service=notif_srv)
+        av_win = IslandModuleWindow(
+            module=av_mod,
+            config=cfg,
+            tab_config=EdgeTabConfig(edge="top", anchor="top right", bump_width=200),
+            niri=niri,
+        )
+        notif_win = IslandModuleWindow(
+            module=notif_mod,
+            config=cfg,
+            tab_config=EdgeTabConfig(edge="top", anchor="top left", bump_width=200),
+            niri=niri,
+        )
+        try:
+            assert av_mod.visual_display_view is not None
+            from src.ui.elements import DISMISS_ICON, TRASH_ICON
+
+            vd = av_mod.visual_display_view
+
+            # 1. Idle state displays per-display card with 'record' button
+            vd.refresh_display(
+                DisplaySnapshot(
+                    outputs=(OutputInfo("eDP-1", width=1920, height=1080),),
+                    recording=False,
+                    recording_path=None,
+                    recording_elapsed_s=0,
+                    recorder_available=True,
+                )
+            )
+            card_dp = vd.display_cards["eDP-1"]
+            self.assertEqual(card_dp.primary_btn.get_label(), "record")
+            self.assertFalse(card_dp.delete_btn.get_visible())
+            self.assertFalse(card_dp.dismiss_btn.get_visible())
+
+            # 2. Countdown state shows remaining seconds & cancel button on that display
+            vd.refresh_display(
+                DisplaySnapshot(
+                    outputs=(OutputInfo("eDP-1", width=1920, height=1080),),
+                    recording=False,
+                    recording_output="eDP-1",
+                    recording_path=None,
+                    recording_elapsed_s=0,
+                    recorder_available=True,
+                    countdown_s=3,
+                )
+            )
+            self.assertEqual(card_dp.status_lbl.get_text(), "starting in 3s...")
+            self.assertEqual(card_dp.primary_btn.get_label(), "cancel")
+            self.assertFalse(card_dp.dismiss_btn.get_visible())
+
+            # 3. Finished state displays `<name>.<extension>`, `open`, delete (trash), and dismiss
+            rec_file = Path("/tmp/recdir/Recording from 2026.ogv")
+            vd.refresh_display(
+                DisplaySnapshot(
+                    outputs=(OutputInfo("eDP-1", width=1920, height=1080),),
+                    recording=False,
+                    recording_path=str(rec_file),
+                    recording_elapsed_s=0,
+                    recorder_available=True,
+                    finished_recording_path=str(rec_file),
+                    finished_recording_output="eDP-1",
+                )
+            )
+            self.assertEqual(card_dp.status_lbl.get_text(), "Recording from 2026.ogv")
+            self.assertEqual(card_dp.primary_btn.get_label(), "open")
+            self.assertTrue(card_dp.delete_btn.get_visible())
+            self.assertEqual(card_dp.delete_btn.get_label(), TRASH_ICON)
+            self.assertTrue(card_dp.dismiss_btn.get_visible())
+            self.assertEqual(card_dp.dismiss_btn.get_label(), DISMISS_ICON)
+
+            assert av_mod.display_service is not None
+            av_mod.display_service._finished_recording_path = rec_file
+            with patch(
+                "src.services.display.subprocess.Popen",
+                side_effect=lambda cmd, **kw: opened_targets.append(list(cmd)),
+            ):
+                card_dp.primary_btn.clicked()
+                self.assertEqual(opened_targets[-1], ["mpv", str(rec_file)])
+
+                # 4. Finished recording pushes notification with 'open folder' action using open_directory_command
+                av_mod._on_recording_finished(rec_file)
+                self.assertEqual(len(notif_srv.history), 1)
+                rec = notif_srv.history[0]
+                self.assertEqual(rec.action_label, "open folder")
+                self.assertIsNotNone(rec.on_action)
+                assert rec.on_action is not None
+                rec.on_action()
+                self.assertEqual(opened_targets[-1], ["thunar", "/tmp/recdir"])
+
+                # 5. Popup notification card reports full minimum height, and clicking popup opens notifications widget
+                from src.ui.island import DynamicIslandWindow
+                isl_check = DynamicIslandWindow(cfg, niri=niri)
+                try:
+                    isl_check.state.trigger_event("notification", {"record": rec})
+                    assert isl_check.popup_view is not None
+                    card = isl_check.popup_view.cards_box.get_children()[0]
+                    min_h, nat_h = card.get_preferred_height()
+                    self.assertGreater(min_h, 60)
+                    self.assertEqual(min_h, nat_h)
+
+                    from types import SimpleNamespace
+
+                    opened_notif: list[str] = []
+                    assert isl_check.center_module is not None
+                    isl_check.center_module._on_notification_clicked_to_expand = lambda: opened_notif.append("notif")
+                    self.assertTrue(isl_check._handle_surface_click(SimpleNamespace(button=1)))
+                    self.assertEqual(opened_notif, ["notif"])
+                finally:
+                    isl_check.shutdown()
+        finally:
+            notif_srv.shutdown()
+            notif_win.shutdown()
+            av_win.shutdown()
+
+    def test_av_card_width_borders_live_smooth_resize_and_collapse_timeout(self):
+        Gtk = _require_gtk(self)
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from src.config import IslandConfig
+        from src.services.audio import AudioOutputStream
+        from src.services.mpris import MprisState
+        from src.services.niri import NiriIntegration
+        from src.state import EdgeTabMode, TimerScheduler
+        from src.ui.audio_visual_tab import AudioVisualModule
+        from src.ui.shell import IslandModuleWindow
+
+        class _LocalScheduler(TimerScheduler):
+            def __init__(self):
+                self._next = 1
+                self.pending: dict[int, tuple[float, object]] = {}
+
+            def schedule(self, delay_seconds: float, callback):
+                tid = self._next
+                self._next += 1
+                self.pending[tid] = (delay_seconds, callback)
+                return tid
+
+            def cancel(self, timer_id: int) -> None:
+                self.pending.pop(timer_id, None)
+
+            def flush(self) -> None:
+                while self.pending:
+                    tid = next(iter(self.pending))
+                    _, cb = self.pending.pop(tid)
+                    cb()
+
+        streams = (
+            AudioOutputStream(
+                1,
+                "ExtremelyLongBrowserProcessNameThatMightOverflow",
+                "Very long audio stream title that should ellipsize cleanly within card width",
+                "chromium",
+                "chromium",
+                80,
+                False,
+                True,
+            ),
+            AudioOutputStream(2, "Music Player Daemon", "Track Two", "", "mpd", 60, False, True),
+        )
+        mock_audio = MagicMock()
+        mock_audio.get_streams.return_value = streams
+        mock_audio.get_all_streams.return_value = streams
+        mock_mpris = MagicMock()
+        mock_mpris.get_state.return_value = MprisState(
+            has_player=True, player_name="Spotify", title="Song", artist="Artist", playback_status="Playing"
+        )
+
+        # 1. Card widths align across all AV sections & Play Controls cards have bordered audio-stream-card class
+        niri = NiriIntegration()
+        av_mod = AudioVisualModule(mpris_service=mock_mpris, audio_outputs_service=mock_audio)
+        av_win = IslandModuleWindow(
+            module=av_mod,
+            config=IslandConfig(reduced_motion=True),
+            tab_config=IslandConfig(reduced_motion=True).audio_visual,
+            niri=niri,
+        )
+        try:
+            av_win.open_expanded_from_action()
+            assert av_mod.audio_outputs_view is not None and av_mod.player_view is not None and av_mod.mpd_view is not None
+            assert av_mod.visual_display_view is not None
+            from src.services.display import DisplaySnapshot, OutputInfo
+
+            av_mod.visual_display_view.refresh_display(
+                DisplaySnapshot(
+                    outputs=(OutputInfo("eDP-1", width=1920, height=1080, is_focused=True),),
+                    recording=False,
+                    recording_path=None,
+                    recording_elapsed_s=0,
+                    recorder_available=True,
+                )
+            )
+            av_mod.audio_outputs_view.toggle_collapsed()
+            av_win._sync_window_size()
+            while Gtk.events_pending():
+                Gtk.main_iteration()
+
+            self.assertTrue(av_mod.player_view.card.get_style_context().has_class("audio-stream-card"))
+            self.assertTrue(av_mod.mpd_view.card.get_style_context().has_class("audio-stream-card"))
+            pc_w = av_mod.player_view.card.get_allocation().width
+            ao_w = av_mod.audio_outputs_view.get_allocation().width
+            vd_w = av_mod.visual_display_view.display_cards["eDP-1"].get_allocation().width
+            self.assertEqual(ao_w, pc_w)
+            self.assertEqual(vd_w, pc_w)
+            ao_card0 = av_mod.audio_outputs_view.list_box.get_children()[0]
+            self.assertLessEqual(ao_card0.get_allocation().width, ao_w)
+        finally:
+            av_win.shutdown()
+
+        # 2. Dropdown toggle while EXPANDED & hovered starts immediate smooth resize animation, and
+        #    Preview -> Expand -> Leave -> Re-enter -> Click collapse closes cleanly after leave_delay_ms
+        sched = _LocalScheduler()
+        cfg = IslandConfig(reduced_motion=False, transition_ms=200)
+        av_mod2 = AudioVisualModule(mpris_service=mock_mpris, audio_outputs_service=mock_audio)
+        av_win2 = IslandModuleWindow(
+            module=av_mod2,
+            config=cfg,
+            tab_config=cfg.audio_visual,
+            niri=niri,
+            scheduler=sched,
+        )
+        try:
+            av_win2._on_enter(av_win2.top_click_box, SimpleNamespace(detail=0))
+            sched.flush()
+            self.assertEqual(av_win2.state.mode, EdgeTabMode.PREVIEW)
+
+            # Click to expand
+            av_win2._handle_surface_click(SimpleNamespace(button=1))
+            self.assertEqual(av_win2.state.mode, EdgeTabMode.EXPANDED)
+
+            # Settle initial expand animation cleanly, keeping pointer inside
+            assert av_win2.expanded_revealer is not None and av_win2.expanded_clip is not None
+            with patch.object(av_win2.expanded_revealer, "get_child_revealed", return_value=True):
+                av_win2._last_settled_expand_alt = int(round(av_win2._expanded_target_alt()))
+                assert av_mod2.audio_outputs_view is not None
+                before_alt = float(av_win2._last_settled_expand_alt)
+                av_mod2.audio_outputs_view.toggle_collapsed()
+                self.assertIsNotNone(av_win2._anim_from_expand_alt)
+                self.assertIsNotNone(av_win2._anim_to_expand_alt)
+                self.assertEqual(av_win2._anim_from_expand_alt, before_alt)
+                self.assertGreater(av_win2._anim_to_expand_alt, before_alt)
+
+                mid_us = av_win2._style_start_us + 100_000
+                av_win2._apply_style_frame(mid_us, final=False)
+                self.assertIsNotNone(av_win2._applied_expand_alt)
+                assert av_win2._applied_expand_alt is not None
+                self.assertGreater(av_win2._applied_expand_alt, before_alt)
+                self.assertLess(av_win2._applied_expand_alt, av_win2._anim_to_expand_alt)
+
+            # Cursor leaves then re-enters then clicks header to collapse -> late focus & stale pointer must NOT stick preview
+            av_win2._surface_hovered = False
+            av_win2.state.set_hovered(False)
+            av_win2.state.set_focused(False)
+            av_win2._on_enter(av_win2.top_click_box, SimpleNamespace(detail=0))
+            self.assertTrue(av_win2.state.hovered)
+
+            av_win2.show_preview_from_action(from_user_action=False)
+            self.assertEqual(av_win2.state.mode, EdgeTabMode.PREVIEW)
+            self.assertEqual(av_win2._desired_keyboard_mode, "none")
+
+            # Simulate late Wayland keyboard focus notification after click
+            orig_gp = av_win2.get_property
+            av_win2.get_property = lambda k: True if k == "has-toplevel-focus" else orig_gp(k)
+            av_win2._on_toplevel_focus_changed()
+            self.assertFalse(av_win2.state.focused)
+
+            # Simulate pointer leaving and _resync_hover running with stale X/Y
+            av_win2._surface_hovered = False
+            av_win2.state.set_hovered(False)
+            self.assertFalse(av_win2._pointer_in_shell())
+            av_win2._resync_hover()
+            self.assertFalse(av_win2.state.hovered)
+
+            sched.flush()
+            self.assertEqual(av_win2.state.mode, EdgeTabMode.BUMP)
+        finally:
+            av_win2.shutdown()
+            niri.shutdown()
 
 
 if __name__ == "__main__":

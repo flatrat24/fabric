@@ -1,10 +1,12 @@
-"""Active PipeWire/PulseAudio application output streams service."""
+"""Active PipeWire/PulseAudio application output streams and volume service via `pactl`."""
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -12,6 +14,9 @@ import gi
 
 gi.require_version("GLib", "2.0")
 from gi.repository import GLib
+
+
+_PCT_RE = re.compile(r"(\d+)\s*%")
 
 
 @dataclass(frozen=True)
@@ -184,20 +189,385 @@ def find_matching_audio_stream(
     return matches[0]
 
 
+def parse_pactl_volume(stdout: str) -> int | None:
+    """Parse average volume percentage (0..150) from `pactl get-sink-volume` output."""
+    text = (stdout or "").strip()
+    if not text:
+        return None
+    if text.startswith("{") or text.startswith("["):
+        try:
+            data = json.loads(text)
+            if isinstance(data, dict):
+                vols = data.get("volume") or data
+                if isinstance(vols, dict):
+                    pcts = []
+                    for ch in vols.values():
+                        if isinstance(ch, dict):
+                            m = _PCT_RE.search(str(ch.get("value_percent") or ""))
+                            if m:
+                                pcts.append(int(m.group(1)))
+                    if pcts:
+                        return max(0, min(150, round(sum(pcts) / len(pcts))))
+        except Exception:
+            pass
+    matches = _PCT_RE.findall(text)
+    if not matches:
+        return None
+    vals = [int(m) for m in matches]
+    return max(0, min(150, round(sum(vals) / len(vals))))
+
+
+def parse_pactl_mute(stdout: str) -> bool | None:
+    """Parse mute boolean from `pactl get-sink-mute` output."""
+    text = (stdout or "").strip().lower()
+    if not text:
+        return None
+    if text.startswith("{"):
+        try:
+            data = json.loads(text)
+            if isinstance(data, dict) and "mute" in data:
+                return bool(data["mute"])
+        except Exception:
+            pass
+    if "yes" in text or "true" in text:
+        return True
+    if "no" in text or "false" in text:
+        return False
+    return None
+
+
+def parse_pactl_sink_inputs(
+    raw_json: str,
+    *,
+    running_serials: set[int] | None = None,
+) -> tuple[AudioOutputStream, ...]:
+    """Parse `pactl -f json list sink-inputs` into sorted `AudioOutputStream` tuples."""
+    text = (raw_json or "").strip()
+    if not text:
+        return ()
+    try:
+        entries = json.loads(text)
+    except Exception:
+        return ()
+    if not isinstance(entries, list):
+        return ()
+
+    items: list[AudioOutputStream] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        props = entry.get("properties")
+        if not isinstance(props, dict):
+            props = {}
+        if str(props.get("media.role") or "").strip().lower() == "event":
+            continue
+
+        try:
+            stream_id = int(entry.get("index", 0))
+        except (TypeError, ValueError):
+            continue
+
+        name = str(props.get("application.name") or props.get("node.name") or "").strip()
+        description = str(props.get("media.name") or props.get("media.title") or "").strip()
+        app_id = str(
+            props.get("application.id") or props.get("application.process.binary") or ""
+        ).strip()
+        icon_name = str(props.get("application.icon_name") or "").strip()
+
+        pcts: list[int] = []
+        raw_vol = entry.get("volume")
+        if isinstance(raw_vol, dict):
+            for ch in raw_vol.values():
+                if isinstance(ch, dict):
+                    m = _PCT_RE.search(str(ch.get("value_percent") or ""))
+                    if m:
+                        pcts.append(int(m.group(1)))
+        vol = max(0, min(150, round(sum(pcts) / len(pcts)))) if pcts else 100
+        muted = bool(entry.get("mute", False))
+
+        serial: int | None = None
+        if props.get("object.serial") is not None:
+            try:
+                serial = int(props["object.serial"])
+            except (TypeError, ValueError):
+                serial = None
+
+        if running_serials is not None and serial is not None:
+            running = serial in running_serials
+        else:
+            running = not bool(entry.get("corked", False))
+
+        items.append(
+            AudioOutputStream(
+                stream_id=stream_id,
+                name=name,
+                description=description,
+                application_id=app_id,
+                icon_name=icon_name,
+                volume=vol,
+                muted=muted,
+                is_running=running,
+            )
+        )
+
+    items.sort(key=lambda item: (item.name.lower(), item.stream_id))
+    return tuple(items)
+
+
+class PactlAudioBackend:
+    """Lightweight event-driven PipeWire/PulseAudio backend via `pactl` and `pactl subscribe`."""
+
+    def __init__(self, *, start_stream: bool = True):
+        self._pactl = shutil.which("pactl")
+        self._speaker_subs: dict[int, Callable[[int, bool], None]] = {}
+        self._stream_subs: dict[int, Callable[[], None]] = {}
+        self._next_sub_id = 1
+
+        self._proc: subprocess.Popen[str] | None = None
+        self._thread: threading.Thread | None = None
+        self._stop = False
+        self._stop_event = threading.Event()
+        self._speaker_idle_id: int | None = None
+        self._streams_idle_id: int | None = None
+
+        if start_stream and self._pactl is not None:
+            self._start_subscribe()
+
+    @property
+    def available(self) -> bool:
+        return self._pactl is not None
+
+    def subscribe_speaker(self, callback: Callable[[int, bool], None]) -> int:
+        sid = self._next_sub_id
+        self._next_sub_id += 1
+        self._speaker_subs[sid] = callback
+        return sid
+
+    def subscribe_streams(self, callback: Callable[[], None]) -> int:
+        sid = self._next_sub_id
+        self._next_sub_id += 1
+        self._stream_subs[sid] = callback
+        return sid
+
+    def unsubscribe(self, sub_id: int) -> None:
+        self._speaker_subs.pop(sub_id, None)
+        self._stream_subs.pop(sub_id, None)
+
+    def _run_pactl(self, args: list[str], *, timeout: float = 0.5) -> str | None:
+        if self._pactl is None:
+            return None
+        try:
+            proc = subprocess.run(
+                [self._pactl, *args],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            if proc.returncode != 0:
+                return None
+            return proc.stdout
+        except Exception:
+            return None
+
+    def get_speaker_state(self) -> tuple[int, bool] | None:
+        """Query default sink volume percentage (0..150) and mute state."""
+        vol_out = self._run_pactl(["get-sink-volume", "@DEFAULT_SINK@"])
+        mute_out = self._run_pactl(["get-sink-mute", "@DEFAULT_SINK@"])
+        vol = parse_pactl_volume(vol_out or "")
+        muted = parse_pactl_mute(mute_out or "")
+        if vol is None and muted is None:
+            return None
+        return (0 if vol is None else vol, bool(muted))
+
+    def set_speaker_volume(self, percentage: float) -> bool:
+        """Set default sink volume percentage (0..150)."""
+        clamped = max(0, min(150, int(round(float(percentage)))))
+        ok = self._run_pactl(["set-sink-volume", "@DEFAULT_SINK@", f"{clamped}%"]) is not None
+        if ok:
+            self._schedule_speaker_notify()
+        return ok
+
+    def toggle_speaker_mute(self) -> bool:
+        """Toggle mute state on the default audio output sink."""
+        ok = self._run_pactl(["set-sink-mute", "@DEFAULT_SINK@", "toggle"]) is not None
+        if ok:
+            self._schedule_speaker_notify()
+        return ok
+
+    def list_sink_inputs(
+        self,
+        *,
+        running_serials: set[int] | None = None,
+    ) -> tuple[AudioOutputStream, ...]:
+        """Query active sink-inputs via `pactl -f json list sink-inputs`."""
+        raw = self._run_pactl(["-f", "json", "list", "sink-inputs"])
+        if raw is None:
+            return ()
+        return parse_pactl_sink_inputs(raw, running_serials=running_serials)
+
+    def toggle_sink_input_mute(self, stream_id: int) -> bool:
+        """Toggle mute state on a PulseAudio/PipeWire sink-input."""
+        ok = self._run_pactl(["set-sink-input-mute", str(int(stream_id)), "toggle"]) is not None
+        if ok:
+            self._schedule_streams_notify()
+        return ok
+
+    def set_sink_input_volume(self, stream_id: int, percentage: float) -> bool:
+        """Set volume percentage (0..150) on a PulseAudio/PipeWire sink-input."""
+        clamped = max(0, min(150, int(round(float(percentage)))))
+        ok = self._run_pactl(["set-sink-input-volume", str(int(stream_id)), f"{clamped}%"]) is not None
+        if ok:
+            self._schedule_streams_notify()
+        return ok
+
+    def _start_subscribe(self) -> None:
+        if self._pactl is None or self._thread is not None:
+            return
+        self._thread = threading.Thread(
+            target=self._subscribe_loop,
+            name="fabric-pactl-subscribe",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _subscribe_loop(self) -> None:
+        backoff_s = 0.5
+        had_failure = False
+        while not self._stop and self._pactl is not None:
+            saw_event = False
+            proc: subprocess.Popen[str] | None = None
+            try:
+                proc = subprocess.Popen(
+                    [self._pactl, "subscribe"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                )
+                self._proc = proc
+                if proc.stdout is not None:
+                    for line in proc.stdout:
+                        if self._stop:
+                            break
+                        if not saw_event:
+                            saw_event = True
+                            backoff_s = 0.5
+                            if had_failure:
+                                had_failure = False
+                                self._schedule_streams_notify()
+                        lower = line.lower()
+                        if " on sink " in lower or " on server " in lower:
+                            self._schedule_speaker_notify()
+                        if " on sink-input " in lower or " on server " in lower:
+                            self._schedule_streams_notify()
+            except Exception:
+                pass
+            finally:
+                if proc is not None:
+                    try:
+                        if proc.poll() is None:
+                            proc.terminate()
+                        proc.wait(timeout=0.3)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                    if proc.stdout is not None:
+                        try:
+                            proc.stdout.close()
+                        except Exception:
+                            pass
+                if self._proc is proc:
+                    self._proc = None
+
+            if self._stop:
+                break
+            had_failure = True
+            self._stop_event.wait(backoff_s)
+            backoff_s = min(5.0, backoff_s * 2.0)
+
+    def _schedule_speaker_notify(self) -> None:
+        if self._stop or not self._speaker_subs or self._speaker_idle_id is not None:
+            return
+        self._speaker_idle_id = GLib.idle_add(self._emit_speaker_notify)
+
+    def _emit_speaker_notify(self) -> bool:
+        self._speaker_idle_id = None
+        if self._stop:
+            return False
+        st = self.get_speaker_state()
+        if st is not None:
+            pct, muted = st
+            for cb in list(self._speaker_subs.values()):
+                try:
+                    cb(pct, muted)
+                except Exception:
+                    pass
+        return False
+
+    def _schedule_streams_notify(self) -> None:
+        if self._stop or not self._stream_subs or self._streams_idle_id is not None:
+            return
+        self._streams_idle_id = GLib.idle_add(self._emit_streams_notify)
+
+    def _emit_streams_notify(self) -> bool:
+        self._streams_idle_id = None
+        if self._stop:
+            return False
+        for cb in list(self._stream_subs.values()):
+            try:
+                cb()
+            except Exception:
+                pass
+        return False
+
+    def shutdown(self) -> None:
+        """Stop `pactl subscribe` background watcher cleanly."""
+        self._stop = True
+        self._stop_event.set()
+        for attr in ("_speaker_idle_id", "_streams_idle_id"):
+            sid = getattr(self, attr)
+            if sid is not None:
+                try:
+                    GLib.source_remove(sid)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            if proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
+        self._speaker_subs.clear()
+        self._stream_subs.clear()
+
+
 class AudioOutputsService:
-    """Tracks all active application audio output streams from Fabric's Audio service."""
+    """Tracks all active application audio output streams via `PactlAudioBackend`."""
 
     def __init__(
         self,
         *,
-        audio: Any | None = None,
+        audio: PactlAudioBackend | None = None,
         on_change: Callable[[tuple[AudioOutputStream, ...]], None] | None = None,
     ):
-        self._audio = audio
+        self._owns_audio = audio is None
+        self._audio = audio if audio is not None else PactlAudioBackend(start_stream=True)
         self._on_change = on_change
-        self._audio_sigs: list[int] = []
-        self._stream_sigs: dict[int, tuple[Any, int]] = {}
-        self._streams_by_id: dict[int, Any] = {}
+        self._sub_id: int | None = None
         self._snapshot: tuple[AudioOutputStream, ...] = ()
         self._notify_idle_id: int | None = None
 
@@ -205,12 +575,8 @@ class AudioOutputsService:
             self._bind_audio()
 
     def _bind_audio(self) -> None:
-        for sig in ("stream-added", "stream-removed", "changed"):
-            try:
-                sid = self._audio.connect(sig, lambda *_: self._schedule_refresh())
-                self._audio_sigs.append(sid)
-            except Exception:
-                pass
+        if isinstance(self._audio, PactlAudioBackend):
+            self._sub_id = self._audio.subscribe_streams(self._schedule_refresh)
         self._refresh_now()
 
     def _schedule_refresh(self) -> None:
@@ -223,41 +589,11 @@ class AudioOutputsService:
         self._refresh_now()
         return False
 
-    def _sync_stream_signals(self, raw_apps: list[Any]) -> None:
-        active_ids: set[int] = set()
-        for st in raw_apps:
-            try:
-                sid = int(st.id)
-            except Exception:
-                continue
-            active_ids.add(sid)
-            self._streams_by_id[sid] = st
-            if sid not in self._stream_sigs:
-                try:
-                    sig_id = st.connect("changed", lambda *_: self._schedule_refresh())
-                    self._stream_sigs[sid] = (st, sig_id)
-                except Exception:
-                    pass
-
-        for stale_id in list(self._stream_sigs):
-            if stale_id not in active_ids:
-                st_obj, sig_id = self._stream_sigs.pop(stale_id)
-                self._streams_by_id.pop(stale_id, None)
-                try:
-                    st_obj.disconnect(sig_id)
-                except Exception:
-                    pass
-
     def _refresh_now(self) -> None:
-        if self._audio is None:
+        if self._audio is None or not isinstance(self._audio, PactlAudioBackend):
             return
-        try:
-            raw_apps = list(self._audio.applications or [])
-        except Exception:
-            raw_apps = []
-        self._sync_stream_signals(raw_apps)
-        running_serials = query_running_pipewire_serials() if raw_apps else None
-        new_snap = normalize_audio_streams(raw_apps, running_serials=running_serials)
+        running_serials = query_running_pipewire_serials()
+        new_snap = self._audio.list_sink_inputs(running_serials=running_serials)
         if new_snap != self._snapshot:
             prev_active = tuple(s for s in self._snapshot if s.is_running)
             next_active = tuple(s for s in new_snap if s.is_running)
@@ -279,45 +615,29 @@ class AudioOutputsService:
 
     def toggle_mute(self, stream_id: int) -> None:
         """Toggle mute state on a specific application audio output stream."""
-        st = self._streams_by_id.get(stream_id)
-        if st is None:
-            return
-        try:
-            st.muted = not bool(st.muted)
+        if isinstance(self._audio, PactlAudioBackend):
+            self._audio.toggle_sink_input_mute(stream_id)
             self._schedule_refresh()
-        except Exception:
-            pass
 
     def set_volume(self, stream_id: int, percentage: float) -> None:
         """Set volume percentage (0..150) on a specific application audio output stream."""
-        st = self._streams_by_id.get(stream_id)
-        if st is None:
-            return
-        try:
-            st.volume = max(0.0, min(150.0, float(percentage)))
+        if isinstance(self._audio, PactlAudioBackend):
+            self._audio.set_sink_input_volume(stream_id, percentage)
             self._schedule_refresh()
-        except Exception:
-            pass
 
     def shutdown(self) -> None:
-        """Disconnect signal handlers cleanly."""
+        """Unsubscribe from backend events cleanly."""
         if self._notify_idle_id is not None:
             try:
                 GLib.source_remove(self._notify_idle_id)
             except Exception:
                 pass
             self._notify_idle_id = None
-        if self._audio is not None:
-            for sid in self._audio_sigs:
-                try:
-                    self._audio.disconnect(sid)
-                except Exception:
-                    pass
-        self._audio_sigs.clear()
-        for st_obj, sig_id in list(self._stream_sigs.values()):
+        if self._audio is not None and self._sub_id is not None:
             try:
-                st_obj.disconnect(sig_id)
+                self._audio.unsubscribe(self._sub_id)
             except Exception:
                 pass
-        self._stream_sigs.clear()
-        self._streams_by_id.clear()
+            self._sub_id = None
+        if self._owns_audio and isinstance(self._audio, PactlAudioBackend):
+            self._audio.shutdown()

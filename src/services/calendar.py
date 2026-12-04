@@ -425,6 +425,7 @@ class CalendarRepository:
         *,
         now: datetime | None = None,
         week_offset: int = 0,
+        scroll_center_offset: int = 0,
         weeks_before: int = 12,
         weeks_after: int = 24,
     ) -> CalendarSnapshot:
@@ -432,8 +433,9 @@ class CalendarRepository:
         cur_now = now.astimezone(_local_tz()) if now is not None else datetime.now().astimezone()
         today = cur_now.date()
         win_start, win_end = four_week_bounds(today, week_offset)
-        scroll_start = week_monday_for(today) - timedelta(weeks=max(1, weeks_before))
-        scroll_end = week_monday_for(today) + timedelta(weeks=max(2, weeks_after), days=6)
+        scroll_base = week_monday_for(today) + timedelta(weeks=scroll_center_offset)
+        scroll_start = scroll_base - timedelta(weeks=max(1, weeks_before))
+        scroll_end = scroll_base + timedelta(weeks=max(2, weeks_after), days=6)
 
         upcoming_end = today + timedelta(days=max(1, self.config.upcoming_days))
         query_start = min(win_start, scroll_start, today)
@@ -500,6 +502,7 @@ class CalendarProvider:
         self.repo = CalendarRepository(config)
         self._on_change = on_change
         self._week_offset: int = 0
+        self._scroll_center_offset: int = 0
         self._weeks_before: int = 12
         self._weeks_after: int = 24
         self._timer_id: int | None = None
@@ -507,6 +510,7 @@ class CalendarProvider:
         self._monitors: list[Gio.FileMonitor] = []
         self._snapshot: CalendarSnapshot = self.repo.build_snapshot(
             week_offset=0,
+            scroll_center_offset=0,
             weeks_before=self._weeks_before,
             weeks_after=self._weeks_after,
         )
@@ -515,16 +519,29 @@ class CalendarProvider:
     def week_offset(self) -> int:
         return self._week_offset
 
+    @property
+    def scroll_center_offset(self) -> int:
+        return self._scroll_center_offset
+
     def snapshot(self) -> CalendarSnapshot:
         return self._snapshot
 
     def set_week_offset(self, offset: int) -> CalendarSnapshot:
         if offset != self._week_offset:
             self._week_offset = offset
+        if offset == 0:
+            self._scroll_center_offset = 0
         return self.refresh()
 
     def shift_weeks(self, delta: int) -> CalendarSnapshot:
         return self.set_week_offset(self._week_offset + delta)
+
+    def set_scroll_center(self, center_offset: int) -> CalendarSnapshot:
+        self._scroll_center_offset = int(center_offset)
+        return self.refresh()
+
+    def shift_scroll_center(self, delta_weeks: int) -> CalendarSnapshot:
+        return self.set_scroll_center(self._scroll_center_offset + int(delta_weeks))
 
     def extend_range(self, *, before: int = 0, after: int = 0) -> CalendarSnapshot:
         self._weeks_before += max(0, int(before))
@@ -534,6 +551,7 @@ class CalendarProvider:
     def refresh(self) -> CalendarSnapshot:
         self._snapshot = self.repo.build_snapshot(
             week_offset=self._week_offset,
+            scroll_center_offset=self._scroll_center_offset,
             weeks_before=self._weeks_before,
             weeks_after=self._weeks_after,
         )

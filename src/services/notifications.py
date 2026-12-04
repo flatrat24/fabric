@@ -17,6 +17,136 @@ from gi.repository import Gio, GLib
 from fabric.notifications import Notifications
 
 
+def send_dbus_action_notification(
+    *,
+    app_name: str,
+    summary: str,
+    body: str,
+    action_id: str,
+    action_label: str,
+    on_action: Callable[[], None],
+    app_icon: str = "video-x-generic",
+    timeout_ms: int = 8000,
+) -> bool:
+    """Send a freedesktop D-Bus notification with one clickable action button."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        res = bus.call_sync(
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            GLib.Variant(
+                "(susssasa{sv}i)",
+                (
+                    app_name,
+                    0,
+                    app_icon,
+                    summary,
+                    body,
+                    [action_id, action_label],
+                    {"urgency": GLib.Variant("y", 1)},
+                    timeout_ms,
+                ),
+            ),
+            GLib.VariantType("(u)"),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+        )
+        notif_id = int(res.unpack()[0])
+    except Exception:
+        return False
+
+    sub_holder: list[int | None] = [None]
+
+    def _unsubscribe() -> None:
+        sid = sub_holder[0]
+        if sid is not None:
+            sub_holder[0] = None
+            try:
+                bus.signal_unsubscribe(sid)
+            except Exception:
+                pass
+
+    def _on_action_invoked(_conn, _sender, _path, _iface, _signal, params) -> None:
+        try:
+            invoked_id, invoked_key = params.unpack()
+        except Exception:
+            return
+        if int(invoked_id) == notif_id and str(invoked_key) == action_id:
+            _unsubscribe()
+            try:
+                on_action()
+            except Exception:
+                pass
+
+    def _on_closed(_conn, _sender, _path, _iface, _signal, params) -> None:
+        try:
+            closed_id, _reason = params.unpack()
+        except Exception:
+            return
+        if int(closed_id) == notif_id:
+            _unsubscribe()
+
+    sub_id = bus.signal_subscribe(
+        "org.freedesktop.Notifications",
+        "org.freedesktop.Notifications",
+        "ActionInvoked",
+        "/org/freedesktop/Notifications",
+        None,
+        Gio.DBusSignalFlags.NONE,
+        _on_action_invoked,
+    )
+    closed_holder: list[int | None] = [None]
+
+    def _cleanup_all() -> None:
+        _unsubscribe()
+        cid = closed_holder[0]
+        if cid is not None:
+            closed_holder[0] = None
+            try:
+                bus.signal_unsubscribe(cid)
+            except Exception:
+                pass
+
+    def _on_action_wrapped(*args) -> None:
+        try:
+            invoked_id, invoked_key = args[5].unpack()
+        except Exception:
+            return
+        if int(invoked_id) == notif_id and str(invoked_key) == action_id:
+            _cleanup_all()
+            try:
+                on_action()
+            except Exception:
+                pass
+
+    bus.signal_unsubscribe(sub_id)
+    sub_holder[0] = bus.signal_subscribe(
+        "org.freedesktop.Notifications",
+        "org.freedesktop.Notifications",
+        "ActionInvoked",
+        "/org/freedesktop/Notifications",
+        None,
+        Gio.DBusSignalFlags.NONE,
+        _on_action_wrapped,
+    )
+    closed_holder[0] = bus.signal_subscribe(
+        "org.freedesktop.Notifications",
+        "org.freedesktop.Notifications",
+        "NotificationClosed",
+        "/org/freedesktop/Notifications",
+        None,
+        Gio.DBusSignalFlags.NONE,
+        lambda _c, _s, _p, _i, _sig, params: (
+            _cleanup_all() if int(params.unpack()[0]) == notif_id else None
+        ),
+    )
+    GLib.timeout_add_seconds(120, lambda: (_cleanup_all(), False)[1])
+    return True
+
+
 @dataclass
 class NotificationRecord:
     """In-memory session notification entry (never persisted to disk or logged)."""
@@ -34,6 +164,8 @@ class NotificationRecord:
     sender_pid: int | None = None
     managed_by_shell: bool = False
     replaces_id: int | None = None
+    action_label: str | None = None
+    on_action: Callable[[], None] | None = None
 
 
 def normalize_urgency(value: Any) -> str:
@@ -342,6 +474,34 @@ class NotificationService:
             replaces_id=replaces if replaces > 0 else None,
         )
         self.push_record(record)
+
+    def push_local_notification(
+        self,
+        *,
+        app_name: str,
+        summary: str,
+        body: str = "",
+        urgency: str = "normal",
+        app_icon: str = "",
+        action_label: str | None = None,
+        on_action: Callable[[], None] | None = None,
+    ) -> NotificationRecord:
+        """Create and push an internal shell notification with an optional action callback."""
+        record = NotificationRecord(
+            local_id=self._next_id(),
+            external_id=None,
+            app_name=app_name,
+            summary=summary,
+            body=body,
+            urgency=normalize_urgency(urgency),
+            timestamp=time.time(),
+            app_icon=app_icon,
+            managed_by_shell=True,
+            action_label=action_label,
+            on_action=on_action,
+        )
+        self.push_record(record)
+        return record
 
     def push_record(self, record: NotificationRecord) -> bool:
         """Insert a notification at the head of bounded session history and notify listeners."""

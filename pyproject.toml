@@ -22,4 +22,4 @@ Repository = "https://codeberg.org/flatrat24/fabric"
 Documentation = "https://codeberg.org/flatrat24/fabric/src/branch/main/docs"
 
 [project.scripts]
-my-fabric = "src.main:main"
+fabricctl = "src.main:main"

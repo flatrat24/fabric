@@ -15,8 +15,6 @@ from src.config import load_config
 class ConfigTests(unittest.TestCase):
     def test_defaults(self):
         cfg = load_config("/nonexistent/path/config.json")
-        self.assertEqual(cfg.toggle_keybind, "Mod+XF86Open")
-        self.assertEqual(cfg.expand_keybind, "Mod+Shift+XF86Open")
         self.assertEqual(cfg.durations.notification, 5.0)
         self.assertEqual(cfg.durations.volume, 1.5)
         self.assertEqual(cfg.durations.brightness, 1.5)
@@ -27,7 +25,7 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(cfg.suppress_popups_when_external_daemon)
         self.assertIsNone(cfg.reduced_motion)
         self.assertEqual(cfg.battery_warning_threshold, 20)
-        self.assertEqual(cfg.battery_critical_threshold, 20)
+        self.assertEqual(cfg.battery_critical_threshold, 10)
         self.assertEqual(cfg.compact_height, 28)
         self.assertEqual(cfg.compact_padding_y, 6)
         self.assertEqual(cfg.compact_padding_x, 10)
@@ -42,11 +40,14 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.button_padding_x, 8)
         self.assertEqual(cfg.card_padding, 8)
         self.assertEqual(cfg.card_container_padding, 0)
+        self.assertEqual(cfg.edge_margin, 12)
+        self.assertEqual(cfg.notification_card_width(), 412)
         self.assertEqual(cfg.opacity, 0.94)
         self.assertTrue(cfg.exclude_self_host)
-        self.assertTrue(cfg.center_sections.play_controls_default_open)
-        self.assertTrue(cfg.center_sections.notifications_default_open)
-        self.assertFalse(cfg.center_sections.audio_outputs_default_open)
+        self.assertEqual(cfg.ellipsized_text_scroll, "always")
+        self.assertTrue(cfg.audio_visual_sections.play_controls_default_open)
+        self.assertFalse(cfg.audio_visual_sections.audio_outputs_default_open)
+        self.assertTrue(cfg.audio_visual_sections.visual_display_default_open)
         self.assertEqual(cfg.expanded_content_width(), 446)
         self.assertEqual(cfg.notification_content_width(), 440)
         self.assertEqual(cfg.max_expanded_width, 500)
@@ -55,7 +56,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.border_width, 3)
         self.assertEqual(cfg.flare_radius, 14)
         self.assertEqual(cfg.bump_width, 200)
-        self.assertEqual(cfg.bump_height, 5)
+        self.assertEqual(cfg.bump_depth, 5)
         self.assertEqual(cfg.bump_hover_padding, 8)
         self.assertEqual(cfg.hover_delay_ms, 120)
         self.assertEqual(cfg.leave_delay_ms, 200)
@@ -63,11 +64,14 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.columns.anchor, "top left")
         self.assertEqual(cfg.columns.margin_left, 48)
         self.assertEqual(cfg.columns.bump_width, 200)
+        self.assertEqual(cfg.columns.bump_pixel_size(), (200, 5))
         self.assertTrue(cfg.workspaces.enabled)
         self.assertEqual(cfg.workspaces.edge, "left")
         self.assertEqual(cfg.workspaces.anchor, "top left")
         self.assertEqual(cfg.workspaces.margin_top, 48)
-        self.assertEqual(cfg.workspaces.bump_height, 200)
+        self.assertEqual(cfg.workspaces.bump_width, 200)
+        self.assertEqual(cfg.workspaces.bump_depth, 5)
+        self.assertEqual(cfg.workspaces.bump_pixel_size(), (5, 200))
         self.assertTrue(cfg.services.enabled)
         self.assertEqual(cfg.services.anchor, "top right")
         self.assertEqual(cfg.services.margin_right, 48)
@@ -80,7 +84,9 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.calendar_tab.edge, "right")
         self.assertEqual(cfg.calendar_tab.anchor, "top right")
         self.assertEqual(cfg.calendar_tab.margin_top, 48)
-        self.assertEqual(cfg.calendar_tab.bump_height, 200)
+        self.assertEqual(cfg.calendar_tab.bump_width, 200)
+        self.assertEqual(cfg.calendar_tab.bump_depth, 5)
+        self.assertEqual(cfg.calendar_tab.bump_pixel_size(), (5, 200))
         self.assertEqual(cfg.calendar.directory, "~/.calendar")
         self.assertTrue(cfg.calendar.ignore_hidden_dirs)
         self.assertEqual(cfg.remote_hosts, ())
@@ -91,13 +97,11 @@ class ConfigTests(unittest.TestCase):
             path.write_text(
                 json.dumps(
                     {
-                        "toggleKeybind": "Mod+N",
-                        "expandKeybind": "Mod+Shift+N",
                         "durations": {
                             "notification": 7.5,
                             "volume": 2.0,
                             "brightness": 2.5,
-                            "compactIdle": 6.0,
+                            "compactIdle": 6000,
                         },
                         "notificationHistoryLimit": 25,
                         "maxPopupNotifications": 3,
@@ -121,45 +125,51 @@ class ConfigTests(unittest.TestCase):
                         "borderWidth": 4,
                         "flareRadius": 12,
                         "bumpWidth": 64,
-                        "bumpHeight": 8,
+                        "bumpDepth": 8,
                         "bumpHoverPadding": 12,
                         "hoverDelayMs": 90,
                         "leaveDelayMs": 250,
+                        "edgeMargin": 16,
                         "columns": {
                             "enabled": False,
                             "marginLeft": 64,
+                            "edgeMargin": 20,
                         },
                         "workspaces": {
                             "marginTop": 110,
-                            "bumpHeight": 80,
+                            "bumpWidth": 80,
+                            "bumpDepth": 7,
                         },
                         "services": {
                             "marginRight": 32,
                             "maxExpandedWidth": 420,
+                        },
+                        "audioVisual": {
+                            "sections": {
+                                "playControls": {"defaultOpen": False},
+                                "audioOutputs": {"defaultOpen": True},
+                                "visualDisplay": {"defaultOpen": False},
+                            },
                         },
                         "center": {
                             "edge": "bottom",
                             "anchor": "bottom",
                             "marginBottom": 12,
                             "bumpWidth": 150,
-                            "bumpHeight": 6,
+                            "bumpDepth": 6,
                             "opacity": 0.8,
-                            "sections": {
-                                "playControls": {"defaultOpen": False},
-                                "notifications": {"defaultOpen": False},
-                                "audioOutputs": {"defaultOpen": True},
-                            },
                         },
                         "opacity": 0.85,
                         "excludeSelfHost": False,
+                        "ellipsizedTextScroll": "hover",
                         "calendar": {
                             "enabled": True,
                             "edge": "right",
                             "anchor": "right top",
                             "marginRight": 0,
                             "marginTop": 140,
-                            "bumpWidth": 6,
-                            "bumpHeight": 110,
+                            "bumpWidth": 110,
+                            "bumpDepth": 6,
                             "directory": "/tmp/my-cal",
                             "ignoreHiddenDirs": False,
                             "categoryColors": {
@@ -176,11 +186,10 @@ class ConfigTests(unittest.TestCase):
                 encoding="utf-8",
             )
             cfg = load_config(str(path))
-            self.assertEqual(cfg.toggle_keybind, "Mod+N")
-            self.assertEqual(cfg.expand_keybind, "Mod+Shift+N")
             self.assertEqual(cfg.durations.notification, 7.5)
             self.assertEqual(cfg.durations.volume, 2.0)
             self.assertEqual(cfg.durations.brightness, 2.5)
+            self.assertEqual(cfg.durations.compact_idle_ms, 6000)
             self.assertEqual(cfg.durations.compact_idle, 6.0)
             self.assertEqual(cfg.notification_history_limit, 25)
             self.assertEqual(cfg.max_popup_notifications, 3)
@@ -210,22 +219,28 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.transition_ms, 180)
             self.assertEqual(cfg.border_width, 4)
             self.assertEqual(cfg.flare_radius, 12)
-            self.assertEqual(cfg.bump_width, 150)
-            self.assertEqual(cfg.bump_height, 6)
+            self.assertEqual(cfg.bump_width, 64)
+            self.assertEqual(cfg.bump_depth, 8)
+            self.assertEqual(cfg.center.bump_width, 150)
+            self.assertEqual(cfg.center.bump_depth, 6)
+            self.assertEqual(cfg.columns.bump_width, 64)
+            self.assertEqual(cfg.columns.bump_depth, 8)
             self.assertEqual(cfg.center.edge, "bottom")
             self.assertEqual(cfg.center.anchor, "bottom")
             self.assertEqual(cfg.center.margin_bottom, 12)
             self.assertEqual(cfg.center.opacity, 0.8)
             self.assertEqual(cfg.opacity, 0.85)
+            self.assertEqual(cfg.ellipsized_text_scroll, "hover")
             self.assertFalse(cfg.exclude_self_host)
-            self.assertFalse(cfg.center_sections.play_controls_default_open)
-            self.assertFalse(cfg.center_sections.notifications_default_open)
-            self.assertTrue(cfg.center_sections.audio_outputs_default_open)
+            self.assertFalse(cfg.audio_visual_sections.play_controls_default_open)
+            self.assertTrue(cfg.audio_visual_sections.audio_outputs_default_open)
+            self.assertFalse(cfg.audio_visual_sections.visual_display_default_open)
             self.assertEqual(cfg.calendar_tab.edge, "right")
             self.assertEqual(cfg.calendar_tab.anchor, "right top")
             self.assertEqual(cfg.calendar_tab.margin_top, 140)
-            self.assertEqual(cfg.calendar_tab.bump_width, 6)
-            self.assertEqual(cfg.calendar_tab.bump_height, 110)
+            self.assertEqual(cfg.calendar_tab.bump_width, 110)
+            self.assertEqual(cfg.calendar_tab.bump_depth, 6)
+            self.assertEqual(cfg.calendar_tab.bump_pixel_size(), (6, 110))
             self.assertEqual(cfg.calendar.directory, "/tmp/my-cal")
             self.assertFalse(cfg.calendar.ignore_hidden_dirs)
             self.assertEqual(cfg.calendar.category_colors["personal"], "dark green")
@@ -233,24 +248,63 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.bump_hover_padding, 12)
             self.assertEqual(cfg.hover_delay_ms, 90)
             self.assertEqual(cfg.leave_delay_ms, 250)
+            self.assertEqual(cfg.edge_margin, 16)
             self.assertFalse(cfg.columns.enabled)
             self.assertEqual(cfg.columns.margin_left, 64)
+            self.assertEqual(cfg.columns.edge_margin, 20)
             self.assertEqual(cfg.columns.hover_padding, 12)
             self.assertEqual(cfg.workspaces.margin_top, 110)
-            self.assertEqual(cfg.workspaces.bump_height, 80)
+            self.assertEqual(cfg.workspaces.bump_width, 80)
+            self.assertEqual(cfg.workspaces.bump_depth, 7)
             self.assertEqual(cfg.services.margin_right, 32)
             self.assertEqual(cfg.services.max_expanded_width, 420)
             self.assertEqual(len(cfg.remote_hosts), 2)
             self.assertEqual(cfg.remote_hosts[0].name, "chloe")
             self.assertEqual(cfg.remote_hosts[0].address, "10.100.0.1")
+
+            # Recording defaults
+            self.assertIsNone(cfg.recording.directory)
+            self.assertEqual(cfg.recording.filename_format, "Recording from %Y-%m-%d %H-%M-%S")
+            self.assertEqual(cfg.recording.extension, "ogv")
+            self.assertEqual(cfg.recording.countdown_seconds, 3)
+            self.assertEqual(cfg.recording.open_command, "xdg-open")
+            self.assertTrue(cfg.recording.notify_on_finish)
+            self.assertEqual(cfg.recording.open_directory_command, "xdg-open")
+
+            # Custom recording options
+            rec_path = Path(tmp) / "rec-config.json"
+            rec_path.write_text(
+                json.dumps(
+                    {
+                        "recording": {
+                            "directory": "/tmp/recordings",
+                            "filenameFormat": "clip-%H%M",
+                            "extension": ".mkv",
+                            "countdownSeconds": 5,
+                            "openCommand": "mpv",
+                            "notifyOnFinish": False,
+                            "openDirectoryCommand": "thunar",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rcfg = load_config(str(rec_path)).recording
+            self.assertEqual(rcfg.directory, "/tmp/recordings")
+            self.assertEqual(rcfg.filename_format, "clip-%H%M")
+            self.assertEqual(rcfg.extension, "mkv")
+            self.assertEqual(rcfg.countdown_seconds, 5)
+            self.assertEqual(rcfg.open_command, "mpv")
+            self.assertFalse(rcfg.notify_on_finish)
+            self.assertEqual(rcfg.open_directory_command, "thunar")
             self.assertEqual(cfg.remote_hosts[1].address, "10.100.0.3")
 
-    def test_bump_height_keeps_a_visible_minimum(self):
+    def test_bump_depth_keeps_a_visible_minimum(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.json"
-            path.write_text(json.dumps({"bumpHeight": 1}), encoding="utf-8")
+            path.write_text(json.dumps({"bumpDepth": 1}), encoding="utf-8")
             cfg = load_config(str(path))
-            self.assertEqual(cfg.bump_height, 5)
+            self.assertEqual(cfg.bump_depth, 5)
 
     def test_module_imports(self):
         for mod in (
@@ -286,12 +340,10 @@ class ConfigTests(unittest.TestCase):
 
         args = build_parser().parse_args(["tab", "columns", "expand"])
         self.assertEqual((args.command, args.args), ("tab", ["columns", "expand"]))
-        args_default = build_parser().parse_args(["--css", "/tmp/s.css"])
-        self.assertEqual((args_default.command, args_default.css), (None, "/tmp/s.css"))
-        args_run = build_parser().parse_args(["run", "--start-visible"])
-        self.assertEqual((args_run.command, args_run.start_visible), ("run", True))
-        args_hide = build_parser().parse_args(["hide"])
-        self.assertEqual((args_hide.command, args_hide.targets), ("hide", []))
+        args_run = build_parser().parse_args(["run", "--css", "/tmp/s.css", "--start-visible"])
+        self.assertEqual((args_run.command, args_run.css, args_run.start_visible), ("run", "/tmp/s.css", True))
+        args_hide = build_parser().parse_args(["hide", "all"])
+        self.assertEqual((args_hide.command, args_hide.targets), ("hide", ["all"]))
 
         calls: list[tuple[str, list[str] | None]] = []
 
@@ -300,22 +352,26 @@ class ConfigTests(unittest.TestCase):
             return (True, "ok")
 
         with patch("src.main._invoke_running_action", side_effect=fake_invoke):
-            self.assertEqual(main(["status"]), 0)
+            self.assertEqual(main(["status", "all"]), 0)
             self.assertEqual(main(["status", "center", "columns"]), 0)
             self.assertEqual(main(["preview", "center", "workspaces"]), 0)
-            self.assertEqual(main(["expand"]), 0)
+            self.assertEqual(main(["preview", "notifications", "audio-visual"]), 0)
+            self.assertEqual(main(["expand", "notifications"]), 0)
+            self.assertEqual(main(["expand", "audio-visual"]), 0)
             self.assertEqual(main(["expand", "services"]), 0)
             self.assertEqual(main(["expand", "calendar"]), 0)
+            self.assertEqual(main(["expand", "all"]), 0)
             self.assertEqual(main(["toggle-expand", "calendar"]), 0)
-            self.assertEqual(main(["hide"]), 0)
+            self.assertEqual(main(["hide", "all"]), 0)
             self.assertEqual(main(["hide", "columns", "services"]), 0)
             self.assertEqual(main(["toggle-preview", "all"]), 0)
             self.assertEqual(main(["toggle-preview", "columns", "services"]), 0)
-            self.assertEqual(main(["toggle-expand"]), 0)
+            self.assertEqual(main(["toggle-expand", "notifications"]), 0)
             self.assertEqual(main(["toggle-expand", "services"]), 0)
+            self.assertEqual(main(["toggle-expand", "all"]), 0)
             self.assertEqual(main(["tab", "columns", "services", "hide"]), 0)
-            self.assertEqual(main(["tab", "columns"]), 0)
-            self.assertEqual(main(["tab", "expand"]), 0)
+            self.assertEqual(main(["tab", "columns", "status"]), 0)
+            self.assertEqual(main(["close-popups"]), 0)
             self.assertEqual(main(["dismiss"]), 0)
             self.assertEqual(main(["restore"]), 0)
             self.assertEqual(main(["media", "mpd", "play-pause"]), 0)
@@ -327,19 +383,23 @@ class ConfigTests(unittest.TestCase):
                 ("status", ["all"]),
                 ("status", ["center,columns"]),
                 ("preview", ["center,workspaces"]),
-                ("expand", ["center"]),
+                ("preview", ["notifications,audio-visual"]),
+                ("expand", ["notifications"]),
+                ("expand", ["audio-visual"]),
                 ("expand", ["services"]),
                 ("expand", ["calendar"]),
+                ("expand", ["all"]),
                 ("toggle-expand", ["calendar"]),
                 ("hide", ["all"]),
                 ("hide", ["columns,services"]),
                 ("toggle-preview", ["all"]),
                 ("toggle-preview", ["columns,services"]),
-                ("toggle-expand", ["center"]),
+                ("toggle-expand", ["notifications"]),
                 ("toggle-expand", ["services"]),
+                ("toggle-expand", ["all"]),
                 ("tab", ["columns,services", "hide"]),
                 ("tab", ["columns", "status"]),
-                ("tab", ["center", "expand"]),
+                ("close-popups", None),
                 ("dismiss", None),
                 ("restore", None),
                 ("media", ["mpd", "play-pause"]),
@@ -348,14 +408,24 @@ class ConfigTests(unittest.TestCase):
         )
 
         for bad_argv in (
+            [],
+            ["status"],
+            ["preview"],
+            ["expand"],
+            ["toggle-expand"],
+            ["toggle-preview"],
+            ["hide"],
+            ["tab"],
+            ["tab", "columns"],
             ["toggle"],
             ["hide-all"],
             ["preview-all"],
             ["toggle-columns"],
             ["toggle-preview", "nonexistent-widget"],
-            ["expand", "all"],
-            ["expand", "center", "services"],
-            ["toggle-expand", "all"],
+            ["expand", "center"],
+            ["expand", "columns"],
+            ["toggle-expand", "center"],
+            ["close-popups", "center"],
             ["dismiss", "center"],
             ["restore", "center"],
         ):
@@ -373,6 +443,7 @@ class ConfigTests(unittest.TestCase):
             self.skipTest("GTK display not available in sandbox")
 
         from src.services.notifications import NotificationRecord
+        from src.ui.elements import UIButton
         from src.ui.helpers import CenteredButton, CenteredLabel
         from src.ui.modules import NotificationsSectionView
         from src.ui.transient import MultiNotificationPopupView
@@ -404,12 +475,14 @@ class ConfigTests(unittest.TestCase):
 
         def collect_button_labels(widget) -> list[str]:
             labels: list[str] = []
-            if isinstance(widget, CenteredButton):
+            if isinstance(widget, UIButton):
                 labels.append(widget.get_label())
             if hasattr(widget, "get_children"):
                 for ch in widget.get_children():
                     labels.extend(collect_button_labels(ch))
             return labels
+
+        from src.ui.elements import DISMISS_ICON, UIButton
 
         popup = MultiNotificationPopupView(
             on_expand=lambda: None,
@@ -418,9 +491,9 @@ class ConfigTests(unittest.TestCase):
             can_open_app=lambda r: r.app_name == "foot",
         )
         popup.show_notifications((rec_no_app,))
-        self.assertEqual(collect_button_labels(popup), ["✕"])
+        self.assertEqual(collect_button_labels(popup), [DISMISS_ICON])
         popup.show_notifications((rec_with_app,))
-        self.assertEqual(collect_button_labels(popup), ["Open", "✕"])
+        self.assertEqual(collect_button_labels(popup), ["open", DISMISS_ICON])
 
         section = NotificationsSectionView(
             on_open_app=lambda _r: None,
@@ -429,9 +502,9 @@ class ConfigTests(unittest.TestCase):
             can_open_app=lambda r: r.app_name == "foot",
         )
         section.refresh([rec_no_app])
-        self.assertEqual(collect_button_labels(section.list_box), ["✕"])
+        self.assertEqual(collect_button_labels(section.list_box), [DISMISS_ICON])
         section.refresh([rec_with_app])
-        self.assertEqual(collect_button_labels(section.list_box), ["Open", "✕"])
+        self.assertEqual(collect_button_labels(section.list_box), ["open", DISMISS_ICON])
 
 
 if __name__ == "__main__":

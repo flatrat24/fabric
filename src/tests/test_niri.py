@@ -363,6 +363,117 @@ class NiriStateTests(unittest.TestCase):
             )
             mock_query.assert_called()
 
+    def test_outputs_layout_changes_and_visible_window_regions(self):
+        state = NiriState()
+        state, changed = apply_niri_event(
+            state,
+            {
+                "OutputsChanged": {
+                    "outputs": {
+                        "eDP-1": {
+                            "name": "eDP-1",
+                            "logical": {"x": 0, "y": 0, "width": 1440, "height": 960, "scale": 2.0},
+                        }
+                    }
+                }
+            },
+        )
+        self.assertTrue(changed)
+        state, _ = apply_niri_event(
+            state,
+            {
+                "WorkspacesChanged": {
+                    "workspaces": [
+                        {"id": 1, "idx": 1, "output": "eDP-1", "is_focused": True, "is_active": True, "active_window_id": 10},
+                        {"id": 2, "idx": 2, "output": "eDP-1", "is_focused": False, "is_active": False, "active_window_id": 20},
+                    ]
+                }
+            },
+        )
+        state, _ = apply_niri_event(
+            state,
+            {
+                "WindowsChanged": {
+                    "windows": [
+                        {
+                            "id": 10,
+                            "title": "Term",
+                            "app_id": "foot",
+                            "workspace_id": 1,
+                            "is_focused": True,
+                            "is_floating": False,
+                            "focus_timestamp": {"secs": 20, "nanos": 0},
+                            "layout": {
+                                "pos_in_scrolling_layout": [1, 1],
+                                "tile_size": [700.0, 940.0],
+                                "window_size": [700, 940],
+                                "tile_pos_in_workspace_view": None,
+                                "window_offset_in_tile": [0.0, 0.0],
+                            },
+                        },
+                        {
+                            "id": 11,
+                            "title": "Browser",
+                            "app_id": "librewolf",
+                            "workspace_id": 1,
+                            "is_focused": False,
+                            "is_floating": False,
+                            "focus_timestamp": {"secs": 10, "nanos": 0},
+                            "layout": {
+                                "pos_in_scrolling_layout": [2, 1],
+                                "tile_size": [700.0, 940.0],
+                                "window_size": [700, 940],
+                                "tile_pos_in_workspace_view": None,
+                                "window_offset_in_tile": [0.0, 0.0],
+                            },
+                        },
+                        {
+                            "id": 12,
+                            "title": "Float",
+                            "app_id": "pavucontrol",
+                            "workspace_id": 1,
+                            "is_focused": False,
+                            "is_floating": True,
+                            "layout": {
+                                "pos_in_scrolling_layout": None,
+                                "tile_size": [400.0, 300.0],
+                                "window_size": [400, 300],
+                                "tile_pos_in_workspace_view": [500.0, 200.0],
+                                "window_offset_in_tile": [0.0, 0.0],
+                            },
+                        },
+                        {
+                            "id": 20,
+                            "title": "Offscreen WS2",
+                            "app_id": "kitty",
+                            "workspace_id": 2,
+                            "is_focused": False,
+                            "is_floating": False,
+                            "layout": {
+                                "pos_in_scrolling_layout": [1, 1],
+                                "tile_size": [1420.0, 940.0],
+                                "window_size": [1420, 940],
+                            },
+                        },
+                    ]
+                }
+            },
+        )
+
+        regions = state.visible_window_regions()
+        self.assertEqual(regions[12], ("eDP-1", 500, 200, 400, 300))
+        self.assertIn(10, regions)
+        self.assertIn(11, regions)
+        self.assertLess(regions[10][1], regions[11][1])
+        self.assertIsNone(state.resolve_visible_window_region(20))
+
+        # Switching active workspace hides ws1 windows and reveals ws2 window
+        state, _ = apply_niri_event(state, {"WorkspaceActivated": {"id": 2, "focused": True}})
+        regions2 = state.visible_window_regions()
+        self.assertEqual(regions2[20], ("eDP-1", 10, 10, 1420, 940))
+        self.assertNotIn(10, regions2)
+        self.assertNotIn(12, regions2)
+
 
 if __name__ == "__main__":
     unittest.main()

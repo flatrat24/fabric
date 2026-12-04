@@ -18,6 +18,62 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib
 
 
+def _parse_float_pair(raw: Any) -> tuple[float, float] | None:
+    if (
+        isinstance(raw, (list, tuple))
+        and len(raw) >= 2
+        and isinstance(raw[0], (int, float))
+        and isinstance(raw[1], (int, float))
+    ):
+        return (float(raw[0]), float(raw[1]))
+    return None
+
+
+def _parse_int_pair(raw: Any) -> tuple[int, int] | None:
+    if (
+        isinstance(raw, (list, tuple))
+        and len(raw) >= 2
+        and isinstance(raw[0], (int, float))
+        and isinstance(raw[1], (int, float))
+    ):
+        return (int(round(raw[0])), int(round(raw[1])))
+    return None
+
+
+@dataclass(frozen=True)
+class OutputInfo:
+    """Normalized niri output logical geometry."""
+
+    name: str
+    x: int
+    y: int
+    width: int
+    height: int
+    scale: float = 1.0
+
+    @classmethod
+    def from_raw(cls, name_hint: str, raw: dict[str, Any]) -> OutputInfo | None:
+        name = str(raw.get("name") or name_hint or "").strip()
+        logical = raw.get("logical") if isinstance(raw.get("logical"), dict) else None
+        if not name or logical is None:
+            return None
+        w = logical.get("width")
+        h = logical.get("height")
+        if not isinstance(w, (int, float)) or not isinstance(h, (int, float)) or w <= 0 or h <= 0:
+            return None
+        lx = logical.get("x", 0)
+        ly = logical.get("y", 0)
+        sc = logical.get("scale", 1.0)
+        return cls(
+            name=name,
+            x=int(round(lx)) if isinstance(lx, (int, float)) else 0,
+            y=int(round(ly)) if isinstance(ly, (int, float)) else 0,
+            width=int(round(w)),
+            height=int(round(h)),
+            scale=float(sc) if isinstance(sc, (int, float)) and sc > 0 else 1.0,
+        )
+
+
 @dataclass(frozen=True)
 class WindowInfo:
     """Normalized niri window metadata."""
@@ -33,6 +89,10 @@ class WindowInfo:
     col: int | None
     row: int | None
     focus_timestamp_ns: int = 0
+    tile_size: tuple[float, float] | None = None
+    window_size: tuple[int, int] | None = None
+    tile_pos_in_workspace_view: tuple[float, float] | None = None
+    window_offset_in_tile: tuple[float, float] | None = None
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> WindowInfo | None:
@@ -71,6 +131,10 @@ class WindowInfo:
             col=col,
             row=row,
             focus_timestamp_ns=ts_ns,
+            tile_size=_parse_float_pair(layout.get("tile_size")),
+            window_size=_parse_int_pair(layout.get("window_size")),
+            tile_pos_in_workspace_view=_parse_float_pair(layout.get("tile_pos_in_workspace_view")),
+            window_offset_in_tile=_parse_float_pair(layout.get("window_offset_in_tile")),
         )
 
 
@@ -161,6 +225,7 @@ class NiriState:
     workspaces: dict[int, WorkspaceInfo] = field(default_factory=dict)
     windows: dict[int, WindowInfo] = field(default_factory=dict)
     focused_output: str | None = None
+    outputs: dict[str, OutputInfo] = field(default_factory=dict)
 
     def active_output(self) -> str | None:
         """Return currently focused output name based on workspace, focused window, or fallback."""
@@ -286,6 +351,167 @@ class NiriState:
             replace(ws, windows=self._ordered_windows_for_workspace(ws.id)) for ws in candidates
         )
         return WorkspacesSnapshot(output=target_output, workspaces=enriched)
+
+    def _window_dimensions(self, win: WindowInfo) -> tuple[float, float] | None:
+        if win.window_size is not None and win.window_size[0] > 0 and win.window_size[1] > 0:
+            return float(win.window_size[0]), float(win.window_size[1])
+        if win.tile_size is not None and win.tile_size[0] > 0 and win.tile_size[1] > 0:
+            return win.tile_size
+        return None
+
+    def _active_output_geometry(self, output_name: str | None) -> tuple[str, int, int] | None:
+        if output_name and (oi := self.outputs.get(output_name)) is not None:
+            return (oi.name, oi.width, oi.height)
+        for oi in self.outputs.values():
+            if output_name is None or oi.name == output_name:
+                return (oi.name, oi.width, oi.height)
+        return None
+
+    def visible_window_regions(self) -> dict[int, tuple[str, int, int, int, int]]:
+        """Compute output-local logical `(output, x, y, w, h)` for all windows currently visible on outputs."""
+        regions: dict[int, tuple[str, int, int, int, int]] = {}
+        active_workspaces = [ws for ws in self.workspaces.values() if ws.is_active]
+        for ws in active_workspaces:
+            out_geom = self._active_output_geometry(ws.output or self.active_output())
+            if out_geom is None:
+                continue
+            out_name, out_w, out_h = out_geom
+            ws_wins = [w for w in self.windows.values() if w.workspace_id == ws.id]
+            if not ws_wins:
+                continue
+
+            # 1. Floating (or explicit tile_pos_in_workspace_view) windows have exact viewport coords.
+            for win in ws_wins:
+                if win.tile_pos_in_workspace_view is None:
+                    continue
+                dims = self._window_dimensions(win)
+                if dims is None:
+                    continue
+                tx, ty = win.tile_pos_in_workspace_view
+                ox, oy = win.window_offset_in_tile or (0.0, 0.0)
+                wx, wy = tx + ox, ty + oy
+                ww, wh = dims
+                clipped = self._clip_visible_rect(wx, wy, ww, wh, out_w, out_h, min_ratio=0.35)
+                if clipped is not None:
+                    regions[win.id] = (out_name, *clipped)
+
+            # 2. Tiled scrolling columns on this active workspace.
+            col_snap = self.columns_snapshot_for_workspace(ws.id, output=out_name)
+            cols = col_snap.columns
+            if not cols:
+                continue
+
+            # Identify active/focused column so scroll viewport is anchored accurately.
+            active_idx: int | None = None
+            for idx, col in enumerate(cols):
+                if col.is_focused or (ws.active_window_id is not None and any(w.id == ws.active_window_id for w in col.windows)):
+                    active_idx = idx
+                    break
+            if active_idx is None:
+                best_ts = -1
+                for idx, col in enumerate(cols):
+                    ts = max((w.focus_timestamp_ns for w in col.windows), default=0)
+                    if ts > best_ts:
+                        best_ts = ts
+                        active_idx = idx
+            if active_idx is None:
+                continue
+
+            col_widths: list[float] = []
+            col_gaps: list[float] = []
+            for col in cols:
+                cw = max(((w.tile_size[0] if w.tile_size else (float(w.window_size[0]) if w.window_size else float(out_w))) for w in col.windows), default=float(out_w))
+                col_widths.append(max(40.0, cw))
+                row_sum = sum((w.tile_size[1] if w.tile_size else (float(w.window_size[1]) if w.window_size else float(out_h))) for w in col.windows)
+                g = max(0.0, min(24.0, (out_h - row_sum) / max(2, len(col.windows) + 1)))
+                col_gaps.append(g)
+
+            gap = col_gaps[active_idx] if col_gaps else 10.0
+            total_strip_w = sum(col_widths) + gap * max(0, len(cols) - 1)
+
+            col_lefts: list[float] = []
+            if total_strip_w + 2.0 * gap <= out_w + 1.0:
+                cur_x = max(0.0, (out_w - total_strip_w) * 0.5)
+                for cw in col_widths:
+                    col_lefts.append(cur_x)
+                    cur_x += cw + gap
+            else:
+                ac_w = col_widths[active_idx]
+                if active_idx == 0:
+                    ac_x = min(gap, max(0.0, (out_w - ac_w) * 0.5))
+                elif active_idx == len(cols) - 1:
+                    ac_x = max(0.0, out_w - gap - ac_w)
+                else:
+                    left_ts = max((w.focus_timestamp_ns for w in cols[active_idx - 1].windows), default=0)
+                    right_ts = max((w.focus_timestamp_ns for w in cols[active_idx + 1].windows), default=0)
+                    if left_ts > right_ts:
+                        ac_x = max(0.0, out_w - gap - ac_w)
+                    elif right_ts > left_ts:
+                        ac_x = min(gap, max(0.0, (out_w - ac_w) * 0.5))
+                    else:
+                        ac_x = max(0.0, (out_w - ac_w) * 0.5)
+
+                col_lefts = [0.0] * len(cols)
+                col_lefts[active_idx] = ac_x
+                cur_x = ac_x
+                for i in range(active_idx - 1, -1, -1):
+                    cur_x -= gap + col_widths[i]
+                    col_lefts[i] = cur_x
+                cur_x = ac_x + ac_w + gap
+                for i in range(active_idx + 1, len(cols)):
+                    col_lefts[i] = cur_x
+                    cur_x += col_widths[i] + gap
+
+            for idx, col in enumerate(cols):
+                cx = col_lefts[idx]
+                row_heights = [
+                    (w.tile_size[1] if w.tile_size else (float(w.window_size[1]) if w.window_size else float(out_h)))
+                    for w in col.windows
+                ]
+                rgap = max(0.0, min(24.0, (out_h - sum(row_heights)) / max(2, len(col.windows) + 1)))
+                cy = max(0.0, (out_h - (sum(row_heights) + rgap * max(0, len(col.windows) - 1))) * 0.5)
+                for r_idx, win in enumerate(col.windows):
+                    th = row_heights[r_idx]
+                    if win.id not in regions:
+                        dims = self._window_dimensions(win)
+                        if dims is not None:
+                            ox, oy = win.window_offset_in_tile or (0.0, 0.0)
+                            ww, wh = dims
+                            # Only capture tiled windows mostly inside output viewport so offscreen columns keep cache.
+                            clipped = self._clip_visible_rect(cx + ox, cy + oy, ww, wh, out_w, out_h, min_ratio=0.5)
+                            if clipped is not None:
+                                regions[win.id] = (out_name, *clipped)
+                    cy += th + rgap
+        return regions
+
+    @staticmethod
+    def _clip_visible_rect(
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        out_w: int,
+        out_h: int,
+        *,
+        min_ratio: float = 0.5,
+    ) -> tuple[int, int, int, int] | None:
+        if w <= 0 or h <= 0 or out_w <= 0 or out_h <= 0:
+            return None
+        x1 = max(0, int(round(x)))
+        y1 = max(0, int(round(y)))
+        x2 = min(out_w, int(round(x + w)))
+        y2 = min(out_h, int(round(y + h)))
+        cw = x2 - x1
+        ch = y2 - y1
+        if cw < 48 or ch < 48:
+            return None
+        if (cw * ch) < (w * h * min_ratio):
+            return None
+        return (x1, y1, cw, ch)
+
+    def resolve_visible_window_region(self, window_id: int) -> tuple[str, int, int, int, int] | None:
+        """Return `(output_name, x, y, w, h)` if `window_id` is actively visible on display."""
+        return self.visible_window_regions().get(window_id)
 
 
 def apply_niri_event(state: NiriState, event: Any) -> tuple[NiriState, bool]:
@@ -422,6 +648,18 @@ def apply_niri_event(state: NiriState, event: Any) -> tuple[NiriState, bool]:
             return replace(state, windows=new_wins), True
         return state, False
 
+    if "OutputsChanged" in event and isinstance(event["OutputsChanged"], dict):
+        raw_outs = event["OutputsChanged"].get("outputs")
+        if not isinstance(raw_outs, dict):
+            return state, False
+        new_outs: dict[str, OutputInfo] = {}
+        for k, v in raw_outs.items():
+            if isinstance(v, dict) and (oi := OutputInfo.from_raw(str(k), v)) is not None:
+                new_outs[oi.name] = oi
+        if new_outs != state.outputs:
+            return replace(state, outputs=new_outs), True
+        return state, False
+
     if "WindowLayoutsChanged" in event and isinstance(event["WindowLayoutsChanged"], dict):
         changes = event["WindowLayoutsChanged"].get("changes")
         if not isinstance(changes, list):
@@ -447,9 +685,22 @@ def apply_niri_event(state: NiriState, event: Any) -> tuple[NiriState, bool]:
                     col = pos[0]
                 if isinstance(pos[1], int):
                     row = pos[1]
+            tile_size = _parse_float_pair(layout.get("tile_size"))
+            window_size = _parse_int_pair(layout.get("window_size"))
+            tile_pos = _parse_float_pair(layout.get("tile_pos_in_workspace_view"))
+            win_off = _parse_float_pair(layout.get("window_offset_in_tile"))
             cur = new_wins[win_id]
-            if cur.col != col or cur.row != row:
-                new_wins[win_id] = replace(cur, col=col, row=row)
+            updated = replace(
+                cur,
+                col=col,
+                row=row,
+                tile_size=tile_size if tile_size is not None else cur.tile_size,
+                window_size=window_size if window_size is not None else cur.window_size,
+                tile_pos_in_workspace_view=tile_pos,
+                window_offset_in_tile=win_off if win_off is not None else cur.window_offset_in_tile,
+            )
+            if updated != cur:
+                new_wins[win_id] = updated
                 changed = True
         if not changed:
             return state, False
@@ -499,6 +750,14 @@ class NiriIntegration:
         self._stream_thread.start()
 
     def _seed_initial_snapshot(self) -> None:
+        outs_resp = self._query("Outputs")
+        outs_dict = (
+            outs_resp.get("Outputs")
+            if isinstance(outs_resp, dict) and "Outputs" in outs_resp
+            else outs_resp
+        )
+        if isinstance(outs_dict, dict):
+            self._state, _ = apply_niri_event(self._state, {"OutputsChanged": {"outputs": outs_dict}})
         ws_resp = self._query("Workspaces")
         ws_list = ws_resp.get("Workspaces") if isinstance(ws_resp, dict) else ws_resp
         if isinstance(ws_list, list):

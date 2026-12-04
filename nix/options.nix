@@ -39,29 +39,29 @@
       description = "Left margin in pixels for the ${name} widget.";
     };
     bumpWidth = lib.mkOption {
-      type = lib.types.ints.positive;
-      default = tabDefaults.bumpWidth;
-      description = "Idle bump width in pixels for the ${name} widget.";
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = tabDefaults.bumpWidth or null;
+      description = "Optional idle bump length override in pixels along the screen edge for the ${name} widget; null uses global bumpWidth.";
     };
-    bumpHeight = lib.mkOption {
-      type = lib.types.ints.positive;
-      default = tabDefaults.bumpHeight;
-      description = "Idle bump height in pixels for the ${name} widget.";
+    bumpDepth = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = tabDefaults.bumpDepth or null;
+      description = "Optional idle bump depth override in pixels extending from the screen edge for the ${name} widget; null uses global bumpDepth.";
     };
     hoverPadding = lib.mkOption {
-      type = lib.types.ints.unsigned;
-      default = defaults.bumpHoverPadding;
-      description = "Invisible hover hit-area padding in pixels around the ${name} bump.";
+      type = lib.types.nullOr lib.types.ints.unsigned;
+      default = null;
+      description = "Optional invisible hover hit-area padding override in pixels around the ${name} bump; null uses global bumpHoverPadding.";
     };
     hoverDelayMs = lib.mkOption {
-      type = lib.types.ints.unsigned;
-      default = defaults.hoverDelayMs;
-      description = "Hover delay in milliseconds before opening ${name} preview.";
+      type = lib.types.nullOr lib.types.ints.unsigned;
+      default = null;
+      description = "Optional hover delay override in milliseconds before opening ${name} preview; null uses global hoverDelayMs.";
     };
     leaveDelayMs = lib.mkOption {
-      type = lib.types.ints.unsigned;
-      default = defaults.leaveDelayMs;
-      description = "Leave delay in milliseconds before collapsing ${name} preview.";
+      type = lib.types.nullOr lib.types.ints.unsigned;
+      default = null;
+      description = "Optional leave delay override in milliseconds before collapsing ${name} preview; null uses global leaveDelayMs.";
     };
     maxPreviewWidth = lib.mkOption {
       type = lib.types.ints.positive;
@@ -88,6 +88,11 @@
       default = null;
       description = "Optional background opacity override (0.0 to 1.0) for the ${name} widget shell; null uses global opacity.";
     };
+    edgeMargin = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.unsigned;
+      default = null;
+      description = "Optional screen-edge clearance margin in pixels when ${name} expands toward a display edge; null uses global edgeMargin.";
+    };
   } // extraOptions;
 in {
   enable = lib.mkOption {
@@ -105,7 +110,7 @@ in {
   package = lib.mkOption {
     type = lib.types.nullOr lib.types.package;
     default = null;
-    description = "Optional prebuilt my-fabric package override; defaults to fabricLib.mkFabric from configured options.";
+    description = "Optional prebuilt fabricctl package override; defaults to fabricLib.mkFabric from configured options.";
   };
 
   finalPackage = lib.mkOption {
@@ -114,85 +119,79 @@ in {
     description = "Resolved Fabric package built from the active options.";
   };
 
-  toggleKeybind = lib.mkOption {
-    type = lib.types.str;
-    default = "Mod+XF86Open";
-    description = "Documented compositor keybind toggling bump <-> compact time state.";
-  };
-
-  expandKeybind = lib.mkOption {
-    type = lib.types.str;
-    default = "Mod+Shift+XF86Open";
-    description = "Documented compositor keybind toggling expanded menu <-> bump.";
-  };
-
   durations = {
     notification = lib.mkOption {
       type = lib.types.number;
-      default = 5.0;
+      default = defaults.durations.notification;
       description = "Temporary notification popup duration in seconds.";
     };
     music = lib.mkOption {
       type = lib.types.number;
-      default = 3.0;
+      default = defaults.durations.music;
       description = "Temporary music popup duration in seconds.";
     };
     volume = lib.mkOption {
       type = lib.types.number;
-      default = 1.5;
+      default = defaults.durations.volume;
       description = "Temporary volume change morph duration in seconds.";
     };
     brightness = lib.mkOption {
       type = lib.types.number;
-      default = 1.5;
+      default = defaults.durations.brightness;
       description = "Temporary brightness change morph duration in seconds.";
     };
     compactIdle = lib.mkOption {
-      type = lib.types.number;
-      default = 5.0;
-      description = "Idle timeout in seconds before compact time state shrinks back to the bump.";
+      type = lib.types.ints.positive;
+      default = defaults.durations.compactIdle;
+      description = "Idle timeout in milliseconds before keybind/CLI preview shrinks back to the bump.";
     };
   };
 
   notificationHistoryLimit = lib.mkOption {
     type = lib.types.ints.positive;
-    default = 50;
+    default = defaults.notificationHistoryLimit;
     description = "Maximum number of notifications retained in session history.";
   };
 
   maxPopupNotifications = lib.mkOption {
     type = lib.types.ints.positive;
-    default = 4;
+    default = defaults.maxPopupNotifications;
     description = "Maximum simultaneous notifications displayed in the non-expanded popup stack.";
   };
 
   notificationMode = lib.mkOption {
     type = lib.types.enum [ "auto" "daemon" "monitor" ];
-    default = "auto";
+    default = defaults.notificationMode;
     description = "Notification backend mode: 'auto', 'daemon', or 'monitor'.";
   };
 
   suppressPopupsWhenExternalDaemon = lib.mkOption {
     type = lib.types.bool;
-    default = true;
+    default = defaults.suppressPopupsWhenExternalDaemon;
     description = "Suppress temporary notification popups when another daemon owns org.freedesktop.Notifications.";
   };
 
   reducedMotion = lib.mkOption {
     type = lib.types.nullOr lib.types.bool;
-    default = null;
+    default = defaults.reducedMotion;
     description = "Override reduced-motion preference (null follows GTK gtk-enable-animations).";
+  };
+
+  ellipsizedTextScroll = lib.mkOption {
+    type = lib.types.enum [ "always" "hover" "never" ];
+    default = defaults.ellipsizedTextScroll;
+    description = "Horizontal scrolling behavior for ellipsized text: 'always', 'hover', or 'never'.";
   };
 
   batteryWarningThreshold = lib.mkOption {
     type = lib.types.ints.positive;
-    default = 20;
+    default = defaults.batteryWarningThreshold;
     description = "Battery percentage threshold for warning state color.";
   };
 
   batteryCriticalThreshold = lib.mkOption {
     type = lib.types.ints.positive;
-    default = 20;
+    default = defaults.batteryCriticalThreshold;
     description = "Battery percentage threshold for critical (red) state color.";
   };
 
@@ -250,18 +249,6 @@ in {
     description = "Padding in pixels inside scrollable card list containers.";
   };
 
-  maxExpandedWidth = lib.mkOption {
-    type = lib.types.ints.positive;
-    default = defaults.maxExpandedWidth;
-    description = "Default maximum width of the center island expanded module in pixels.";
-  };
-
-  marginTop = lib.mkOption {
-    type = lib.types.ints.unsigned;
-    default = defaults.marginTop;
-    description = "Default top margin in pixels for the center island.";
-  };
-
   transitionMs = lib.mkOption {
     type = lib.types.ints.unsigned;
     default = defaults.transitionMs;
@@ -283,13 +270,13 @@ in {
   bumpWidth = lib.mkOption {
     type = lib.types.ints.positive;
     default = defaults.bumpWidth;
-    description = "Default width of the idle center bump in pixels.";
+    description = "Default length of idle bumps along the screen edge in pixels.";
   };
 
-  bumpHeight = lib.mkOption {
+  bumpDepth = lib.mkOption {
     type = lib.types.ints.positive;
-    default = defaults.bumpHeight;
-    description = "Default height of the idle center bump in pixels.";
+    default = defaults.bumpDepth;
+    description = "Default depth of idle bumps extending from the screen edge in pixels.";
   };
 
   bumpHoverPadding = lib.mkOption {
@@ -310,6 +297,12 @@ in {
     description = "Leave hysteresis delay in milliseconds before collapsing previews.";
   };
 
+  edgeMargin = lib.mkOption {
+    type = lib.types.ints.unsigned;
+    default = defaults.edgeMargin;
+    description = "Minimum screen-edge clearance margin in pixels enforced when centered-bump widgets expand toward a display edge.";
+  };
+
   opacity = lib.mkOption {
     type = lib.types.number;
     default = defaults.opacity;
@@ -322,22 +315,24 @@ in {
     description = "Automatically filter the local machine hostname out of Services remoteHosts.";
   };
 
-  center = mkTabOptions "center" defaults.center {
+  center = mkTabOptions "center" defaults.center {};
+  notifications = mkTabOptions "notifications" defaults.notifications {};
+  audioVisual = mkTabOptions "audio-visual" defaults.audioVisual {
     sections = {
       playControls.defaultOpen = lib.mkOption {
         type = lib.types.bool;
-        default = defaults.center.sections.playControls.defaultOpen;
+        default = defaults.audioVisual.sections.playControls.defaultOpen;
         description = "Whether the play controls section starts expanded.";
-      };
-      notifications.defaultOpen = lib.mkOption {
-        type = lib.types.bool;
-        default = defaults.center.sections.notifications.defaultOpen;
-        description = "Whether the notifications section starts expanded.";
       };
       audioOutputs.defaultOpen = lib.mkOption {
         type = lib.types.bool;
-        default = defaults.center.sections.audioOutputs.defaultOpen;
+        default = defaults.audioVisual.sections.audioOutputs.defaultOpen;
         description = "Whether the audio outputs section starts expanded.";
+      };
+      visualDisplay.defaultOpen = lib.mkOption {
+        type = lib.types.bool;
+        default = defaults.audioVisual.sections.visualDisplay.defaultOpen;
+        description = "Whether the visual display section starts expanded.";
       };
     };
   };
@@ -392,6 +387,44 @@ in {
     };
   };
 
+  recording = {
+    directory = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = defaults.recording.directory;
+      description = "Destination directory for screen recordings; null defaults to XDG_DOWNLOAD_DIR.";
+    };
+    filenameFormat = lib.mkOption {
+      type = lib.types.str;
+      default = defaults.recording.filenameFormat;
+      description = "Base filename template (supports strftime tokens) for screen recordings.";
+    };
+    extension = lib.mkOption {
+      type = lib.types.str;
+      default = defaults.recording.extension;
+      description = "Output file extension / container type for screen recordings.";
+    };
+    countdownSeconds = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = defaults.recording.countdownSeconds;
+      description = "Countdown duration in seconds before starting screen recording.";
+    };
+    openCommand = lib.mkOption {
+      type = lib.types.str;
+      default = defaults.recording.openCommand;
+      description = "Program or command used by the 'Open Recording' button.";
+    };
+    notifyOnFinish = lib.mkOption {
+      type = lib.types.bool;
+      default = defaults.recording.notifyOnFinish;
+      description = "Send a desktop notification when a screen recording finishes.";
+    };
+    openDirectoryCommand = lib.mkOption {
+      type = lib.types.str;
+      default = defaults.recording.openDirectoryCommand;
+      description = "Program or command used by the finished-recording notification to open the parent directory.";
+    };
+  };
+
   palette = lib.mkOption {
     type = lib.types.attrsOf lib.types.str;
     default = defaults.palette;
@@ -400,29 +433,29 @@ in {
 
   colors = {
     hover = lib.mkOption {
-      type = lib.types.str;
-      default = defaults.colors.hover;
-      description = "Hex accent color used for hover borders, expanded state, music popup, and sliders.";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override for hover borders, expanded state, music popup, and sliders; null uses palette.base04.";
     };
     active = lib.mkOption {
-      type = lib.types.str;
-      default = defaults.colors.active;
-      description = "Hex accent color used for focused/online/charging active states.";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override for focused/online/charging active states; null uses palette.base02.";
     };
     urgent = lib.mkOption {
-      type = lib.types.str;
-      default = defaults.colors.urgent;
-      description = "Hex accent color used for urgent, critical, warning, or disabled states.";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override for urgent, critical, warning, or disabled states; null uses palette.base01.";
     };
     info = lib.mkOption {
-      type = lib.types.str;
-      default = defaults.colors.info;
-      description = "Hex accent color used for notifications, volume bar, and active indicators.";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override for notifications, volume bar, and active indicators; null uses palette.base02.";
     };
     brightness = lib.mkOption {
-      type = lib.types.str;
-      default = defaults.colors.brightness;
-      description = "Hex accent color used for brightness OSD bar.";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override for brightness OSD bar; null uses palette.base03.";
     };
   };
 

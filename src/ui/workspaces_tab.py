@@ -1,8 +1,8 @@
-"""Left-edge Workspaces tab with click-to-focus workspaces and unified WindowColumnsBar flyout."""
+"""Edge Workspaces tab with click-to-focus workspaces and unified `UIWindowView` flyout."""
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import TYPE_CHECKING, Callable, Literal
 
 import gi
 
@@ -15,10 +15,12 @@ from fabric.widgets.eventbox import EventBox
 from fabric.widgets.revealer import Revealer
 
 from ..services.niri import NiriState, WorkspacesSnapshot, WorkspaceInfo
-from .helpers import CenteredButton, clear_box, make_label, set_accessible_name
+from .elements import UIButton, UIText, UIWindowView, clear_container
 from .module_base import ModuleContext
 from .shell import EdgeWidgetModule
-from .window_bar import WindowColumnsBar
+
+if TYPE_CHECKING:
+    from ..services.screencopy import WindowPreviewService
 
 
 def _ws_state_classes(ws: WorkspaceInfo) -> list[str]:
@@ -37,22 +39,26 @@ def _ws_state_classes(ws: WorkspaceInfo) -> list[str]:
 
 
 class WorkspacesTabView(Box):
-    """Unified left-edge workspaces strip + rightward WindowColumnsBar inside one shell."""
+    """Unified edge workspaces strip + flyout `UIWindowView` inside one shell."""
 
     def __init__(
         self,
         *,
+        edge: str = "left",
         on_focus_workspace: Callable[[int], None],
         on_focus_window: Callable[[int], None],
         on_layout_changed: Callable[[], None] | None = None,
         is_animating: Callable[[], bool] | None = None,
+        preview_service: WindowPreviewService | None = None,
         expanded_padding: int = 10,
         reduced_motion: bool = False,
         transition_ms: int = 200,
     ):
+        self._edge = edge if edge in ("left", "right", "top", "bottom") else "left"
+        is_vertical_strip = self._edge in ("left", "right")
         super().__init__(
             name="workspaces-tab-view",
-            orientation="h",
+            orientation="h" if is_vertical_strip else "v",
             spacing=0,
             h_align="start",
             v_align="start",
@@ -70,20 +76,22 @@ class WorkspacesTabView(Box):
         self._hovered_ws_ids: set[int] = set()
         self._flyout_clear_id: int | None = None
         self._flyout_hovered: bool = False
-        self._ws_buttons: dict[int, CenteredButton] = {}
+        self._ws_buttons: dict[int, UIButton] = {}
 
         self.ws_col = Box(
             name="workspaces-list-col",
-            orientation="v",
+            orientation="v" if is_vertical_strip else "h",
             spacing=5,
             h_align="start",
             v_align="start",
         )
-        self.add(self.ws_col)
 
-        self.window_bar = WindowColumnsBar(
+        self.window_bar = UIWindowView(
+            orientation="h" if is_vertical_strip else "v",
+            edge="top" if is_vertical_strip else ("right" if self._edge == "right" else "left"),
             on_focus_window=on_focus_window,
             on_layout_changed=self._on_bar_layout_changed,
+            preview_service=preview_service,
             reduced_motion=reduced_motion,
             transition_ms=transition_ms,
             empty_text=None,
@@ -107,8 +115,14 @@ class WorkspacesTabView(Box):
         self.flyout_event_box.connect("enter-notify-event", self._on_flyout_enter)
         self.flyout_event_box.connect("leave-notify-event", self._on_flyout_leave)
 
+        rev_transition = "none" if reduced_motion else {
+            "left": "slide-right",
+            "right": "slide-left",
+            "top": "slide-down",
+            "bottom": "slide-up",
+        }.get(self._edge, "slide-right")
         self.flyout_revealer = Revealer(
-            transition_type="none" if reduced_motion else "slide-right",
+            transition_type=rev_transition,
             transition_duration=0 if reduced_motion else min(180, transition_ms),
             child_revealed=False,
             h_align="start",
@@ -118,7 +132,13 @@ class WorkspacesTabView(Box):
         self.flyout_revealer.set_no_show_all(True)
         self.flyout_revealer.hide()
         self.flyout_revealer.connect("notify::child-revealed", self._on_flyout_settled)
-        self.add(self.flyout_revealer)
+
+        if self._edge in ("right", "bottom"):
+            self.add(self.flyout_revealer)
+            self.add(self.ws_col)
+        else:
+            self.add(self.ws_col)
+            self.add(self.flyout_revealer)
 
     def set_shell_widget(self, shell: Gtk.Widget) -> None:
         self._shell_widget = shell
@@ -161,6 +181,14 @@ class WorkspacesTabView(Box):
             GLib.source_remove(self._flyout_clear_id)
             self._flyout_clear_id = None
 
+    def has_active_hover(self) -> bool:
+        return (
+            self._hovered_ws_id is not None
+            or self.flyout_revealer.get_visible()
+            or self.window_bar._hovered_win_id is not None
+            or self.window_bar.preview_revealer.get_visible()
+        )
+
     def clear_hover(self) -> None:
         """Collapse the rightward workspace window bar and clear hover state."""
         self._cancel_flyout_clear()
@@ -179,7 +207,7 @@ class WorkspacesTabView(Box):
             if self._on_layout_changed is not None:
                 self._on_layout_changed()
 
-    def _align_flyout_to_button(self, btn: CenteredButton) -> bool:
+    def _align_flyout_to_button(self, btn: UIButton) -> bool:
         alloc = btn.get_allocation()
         if alloc.height <= 1:
             GLib.idle_add(self._align_flyout_to_button, btn)
@@ -277,14 +305,14 @@ class WorkspacesTabView(Box):
         return False
 
     @staticmethod
-    def _sync_ws_button_classes(btn: CenteredButton, ws: WorkspaceInfo, *, is_hovered: bool) -> None:
-        ctx = btn.get_style_context()
-        for cls in ("focused", "active", "occupied", "empty", "urgent", "hovered"):
-            ctx.remove_class(cls)
-        for cls in _ws_state_classes(ws):
-            ctx.add_class(cls)
+    def _sync_ws_button_classes(btn: UIButton, ws: WorkspaceInfo, *, is_hovered: bool) -> None:
+        classes = _ws_state_classes(ws)
         if is_hovered:
-            ctx.add_class("hovered")
+            classes.append("hovered")
+        btn.set_state_classes(
+            classes,
+            all_states=("focused", "active", "occupied", "empty", "urgent", "hovered"),
+        )
 
     def refresh(self, nstate: NiriState, snap: WorkspacesSnapshot) -> bool:
         self._last_niri_state = nstate
@@ -317,10 +345,10 @@ class WorkspacesTabView(Box):
             self._ws_structure_sig = structure_sig
             self._ws_buttons.clear()
             self._hovered_ws_ids.clear()
-            clear_box(self.ws_col)
+            clear_container(self.ws_col)
 
             if not snap.workspaces:
-                self.ws_col.add(make_label("—", css_class="panel-muted", xalign=0.5))
+                self.ws_col.add(UIText("—", role="muted", xalign=0.5))
                 self.ws_col.show_all()
                 return True
 
@@ -328,16 +356,16 @@ class WorkspacesTabView(Box):
                 classes = ["ws-btn"] + _ws_state_classes(ws)
                 if ws.id == self._hovered_ws_id:
                     classes.append("hovered")
-                btn = CenteredButton(
+                btn = UIButton(
                     label=ws.label,
+                    variant="tile",
                     center_vertical=all(not ch.islower() for ch in ws.label),
                     style_classes=classes,
+                    accessible_name=f"Switch to workspace {ws.label}",
                     on_clicked=lambda *_, wsid=ws.id: self._on_focus_workspace(wsid),
+                    on_hover_enter=lambda *_, wsid=ws.id: self._on_ws_enter(wsid),
+                    on_hover_leave=lambda _w, ev, wsid=ws.id: self._on_ws_leave(wsid, ev),
                 )
-                btn.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
-                btn.connect("enter-notify-event", lambda *_, wsid=ws.id: self._on_ws_enter(wsid))
-                btn.connect("leave-notify-event", lambda _w, ev, wsid=ws.id: self._on_ws_leave(wsid, ev))
-                set_accessible_name(btn, f"Switch to workspace {ws.label}")
                 self._ws_buttons[ws.id] = btn
                 self.ws_col.add(btn)
             self.ws_col.show_all()
@@ -361,9 +389,10 @@ class WorkspacesModule(EdgeWidgetModule):
     module_id = "workspaces"
     expandable = False
 
-    def __init__(self):
+    def __init__(self, *, preview_service: WindowPreviewService | None = None):
         self.view: WorkspacesTabView | None = None
         self._ctx: ModuleContext | None = None
+        self._preview_service = preview_service
 
     def build_preview(self, ctx: ModuleContext) -> WorkspacesTabView:
         self._ctx = ctx
@@ -379,10 +408,12 @@ class WorkspacesModule(EdgeWidgetModule):
                 ctx.dismiss_after_action()
 
         self.view = WorkspacesTabView(
+            edge=ctx.tab_config.edge,
             on_focus_workspace=_focus_ws,
             on_focus_window=_focus_ws_win,
             on_layout_changed=ctx.schedule_size_sync,
             is_animating=ctx.is_animating,
+            preview_service=self._preview_service,
             expanded_padding=ctx.config.expanded_padding,
             reduced_motion=ctx.reduced_motion,
             transition_ms=ctx.transition_ms,
@@ -394,6 +425,9 @@ class WorkspacesModule(EdgeWidgetModule):
             return None
         self.view.set_shell_widget(self._ctx.get_shell_widget())
         return self.view.get_arm_bounds()
+
+    def is_hover_preview_active(self) -> bool:
+        return self.view is not None and self.view.has_active_hover()
 
     def on_collapse_to_bump(self) -> None:
         if self.view is not None:

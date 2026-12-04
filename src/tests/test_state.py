@@ -41,7 +41,7 @@ class StateMachineTests(unittest.TestCase):
         self.focus_captured = 0
         self.focus_restored = 0
         self.cfg = IslandConfig(
-            durations=EventDurations(notification=5.0, volume=1.5, brightness=1.5, compact_idle=5.0),
+            durations=EventDurations(notification=5.0, volume=1.5, brightness=1.5, compact_idle_ms=5000),
             max_popup_notifications=3,
         )
         self.sm = IslandStateMachine(
@@ -74,14 +74,12 @@ class StateMachineTests(unittest.TestCase):
         self.sm.click_time_pill()
         self.assertEqual(self.sm.mode, IslandMode.EXPANDED)
 
-        # Clicking time in expanded returns to compact and arms 5s idle timer once unhovered
+        # Clicking time in expanded returns to compact; unhovering collapses immediately back to bump
         self.sm.click_time_pill()
         self.assertEqual(self.sm.mode, IslandMode.COMPACT)
         self.sm.set_hovered(False)
-        tid, (delay, _) = next(iter(self.sched.timers.items()))
-        self.assertEqual(delay, 5.0)
-        self.sched.fire(tid)
         self.assertEqual(self.sm.mode, IslandMode.BUMP)
+        self.assertEqual(len(self.sched.timers), 0)
 
     def test_second_keybind_toggles_expand_and_music_shows_non_expanded_popup(self):
         self.sm.trigger_event("music", {"state": object()})
@@ -105,49 +103,72 @@ class StateMachineTests(unittest.TestCase):
         self.assertEqual(self.sm.mode, IslandMode.BUMP)
         self.assertEqual(self.focus_restored, 1)
 
-        # Escape from expanded still goes to compact -> bump
+        # Escape does NOT close expanded when unfocused; only closes when focused
         self.sm.toggle_expand()
         self.assertEqual(self.sm.mode, IslandMode.EXPANDED)
+        self.assertFalse(self.sm.focused)
         self.sm.press_escape()
-        self.assertEqual(self.sm.mode, IslandMode.COMPACT)
+        self.assertEqual(self.sm.mode, IslandMode.EXPANDED)
+
+        self.sm.set_focused(True)
         self.sm.press_escape()
         self.assertEqual(self.sm.mode, IslandMode.BUMP)
 
-    def test_multiple_notifications_in_popup_and_click_expands(self):
+    def test_multiple_notifications_in_popup_and_hover_pauses_dismiss_plus_close_popups(self):
         self.sm.trigger_event("notification", {"record": "r1"})
         self.sm.trigger_event("notification", {"record": "r2"})
         self.assertEqual(self.sm.mode, IslandMode.NOTIFICATION_POPUP)
         self.assertEqual(self.sm.popup_records, ["r2", "r1"])
+        self.assertEqual(len(self.sched.timers), 1)
 
+        # Hovering any popup (notification, music, bar_only) cancels auto-dismiss until unhovered
+        self.sm.set_hovered(True)
+        self.assertEqual(len(self.sched.timers), 0)
+        self.assertEqual(self.sm.mode, IslandMode.NOTIFICATION_POPUP)
+        self.sm.set_hovered(False)
+        self.assertEqual(len(self.sched.timers), 1)
+
+        # close_popups() dismisses popup directly back to BUMP
+        self.sm.close_popups()
+        self.assertEqual(self.sm.mode, IslandMode.BUMP)
+
+        # Clicking notification opens expanded callback/state
+        self.sm.trigger_event("notification", {"record": "r3"})
         self.sm.expand_from_notification()
         self.assertEqual(self.sm.mode, IslandMode.EXPANDED)
 
         # Notification while already expanded does not switch to popup
-        self.sm.trigger_event("notification", {"record": "r3"})
+        self.sm.trigger_event("notification", {"record": "r4"})
         self.assertEqual(self.sm.mode, IslandMode.EXPANDED)
 
     def test_volume_brightness_morphs_from_any_state_and_restores_previous_state(self):
-        # 1. From BUMP -> BAR_ONLY -> BUMP
+        # 1. From BUMP -> BAR_ONLY -> BUMP (hovering pauses timer)
         self.sm.trigger_event("volume", {"percentage": 40, "muted": False})
         self.assertEqual(self.sm.mode, IslandMode.BAR_ONLY)
+        tid, (delay, _) = next(iter(self.sched.timers.items()))
+        self.assertEqual(delay, 1.5)
+        self.sm.set_hovered(True)
+        self.assertEqual(len(self.sched.timers), 0)
+        self.sm.set_hovered(False)
         tid, (delay, _) = next(iter(self.sched.timers.items()))
         self.assertEqual(delay, 1.5)
         self.sched.fire(tid)
         self.assertEqual(self.sm.mode, IslandMode.BUMP)
 
-        # 2. From EXPANDED (even while focused and hovered) -> BAR_ONLY -> EXPANDED
+        # 2. From EXPANDED (while focused and hovered) -> BAR_ONLY; timer waits until unhovered & unfocused
         self.sm.toggle_expand()
         self.sm.set_focused(True)
         self.sm.set_hovered(True)
         self.assertEqual(self.sm.mode, IslandMode.EXPANDED)
         self.sm.trigger_event("brightness", {"percentage": 75, "muted": False})
         self.assertEqual(self.sm.mode, IslandMode.BAR_ONLY)
+        self.assertEqual(len(self.sched.timers), 0)
+        self.sm.set_hovered(False)
+        self.sm.set_focused(False)
         tid2, (delay2, _) = next(iter(self.sched.timers.items()))
         self.assertEqual(delay2, 1.5)
         self.sched.fire(tid2)
         self.assertEqual(self.sm.mode, IslandMode.EXPANDED)
-        self.sm.set_hovered(False)
-        self.sm.set_focused(False)
 
         # 3. From COMPACT -> BAR_ONLY -> COMPACT (with 5s idle timer resumed)
         self.sm.click_time_pill()
@@ -278,19 +299,26 @@ class EdgeTabAndCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.columns.mode, EdgeTabMode.BUMP)
 
     def test_escape_outside_click_action_dismiss_and_focus_restoration(self):
-        # Escape restores focus
+        # Escape closes EXPANDED only while focused
         self.columns.toggle()
         self.assertEqual(self.columns.mode, EdgeTabMode.EXPANDED)
         self.assertEqual(self.captured, 1)
+        self.assertFalse(self.columns.focused)
+        self.columns.press_escape()
+        self.assertEqual(self.columns.mode, EdgeTabMode.EXPANDED)
+
+        self.columns.set_focused(True)
         self.columns.press_escape()
         self.assertEqual(self.columns.mode, EdgeTabMode.BUMP)
         self.assertEqual(self.restored, 1)
 
-        # Outside click closes EXPANDED without stealing focus back
+        # Outside click keeps EXPANDED open and clears focus/hover without restoring old focus
         self.columns.toggle()
+        self.columns.set_focused(True)
         self.assertEqual(self.captured, 2)
         self.columns.click_outside()
-        self.assertEqual(self.columns.mode, EdgeTabMode.BUMP)
+        self.assertEqual(self.columns.mode, EdgeTabMode.EXPANDED)
+        self.assertFalse(self.columns.focused)
         self.assertEqual(self.restored, 1)
 
         # Action dismiss (clicking workspace/column) closes WITHOUT restoring old window focus
@@ -300,11 +328,16 @@ class EdgeTabAndCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.workspaces.mode, EdgeTabMode.BUMP)
         self.assertEqual(self.restored, 1)
 
-    def test_single_expanded_coordination_and_center_popups_do_not_disturb_side_tabs(self):
+    def test_exclusive_expanded_tab_and_center_popups(self):
+        layer_top: dict[str, bool] = {}
+        self.coord.register_layer_callback("columns", lambda top: layer_top.__setitem__("columns", top))
+        self.coord.register_layer_callback("workspaces", lambda top: layer_top.__setitem__("workspaces", top))
+
         self.columns.open_expanded()
         self.assertEqual(self.coord.active_expanded_tab(), "columns")
+        self.assertTrue(layer_top["columns"])
 
-        # Center notification popup, music popup, and volume OSD must NOT collapse expanded side tab
+        # Center notification popup and volume OSD do NOT collapse the open expanded tab
         self.center.trigger_event("notification", {"record": "n1"})
         self.assertEqual(self.center.mode, IslandMode.NOTIFICATION_POPUP)
         self.assertEqual(self.columns.mode, EdgeTabMode.EXPANDED)
@@ -313,35 +346,53 @@ class EdgeTabAndCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.center.mode, IslandMode.BAR_ONLY)
         self.assertEqual(self.columns.mode, EdgeTabMode.EXPANDED)
 
-        # Opening workspaces closes columns cleanly
+        # Opening workspaces collapses columns so only one expanded view is open at once
         self.workspaces.open_expanded()
         self.assertEqual(self.columns.mode, EdgeTabMode.BUMP)
         self.assertEqual(self.workspaces.mode, EdgeTabMode.EXPANDED)
+        self.assertEqual(self.coord.active_expanded_tabs(), ["workspaces"])
         self.assertEqual(self.coord.active_expanded_tab(), "workspaces")
+        self.assertTrue(layer_top["workspaces"])
+        self.assertFalse(layer_top["columns"])
 
-        # Expanding center closes workspaces cleanly
-        self.center.toggle_expand()
-        self.assertEqual(self.center.mode, IslandMode.EXPANDED)
-        self.assertEqual(self.workspaces.mode, EdgeTabMode.BUMP)
-        self.assertEqual(self.coord.active_expanded_tab(), "center")
-
-        # Opening services/columns closes center cleanly
+        # Opening columns again collapses workspaces
         self.columns.open_expanded()
-        self.assertEqual(self.center.mode, IslandMode.BUMP)
+        self.assertEqual(self.workspaces.mode, EdgeTabMode.BUMP)
         self.assertEqual(self.columns.mode, EdgeTabMode.EXPANDED)
+        self.assertEqual(self.coord.active_expanded_tab(), "columns")
+        self.assertTrue(layer_top["columns"])
+        self.assertFalse(layer_top["workspaces"])
 
-        # show_preview / hide_to_bump / collapse_all / status_snapshot
-        self.workspaces.show_preview()
+        # show_preview from keybind/CLI arms compact_idle_s timer when unhovered
+        self.center.close_popups()
+        self.workspaces.show_preview(from_user_action=True)
         self.assertEqual(self.workspaces.mode, EdgeTabMode.PREVIEW)
+        tid_idle, (delay_idle, _) = next(iter(self.sched.timers.items()))
+        self.assertAlmostEqual(delay_idle, self.workspaces.compact_idle_s)
+        self.sched.fire(tid_idle)
+        self.assertEqual(self.workspaces.mode, EdgeTabMode.BUMP)
+
         snap = self.coord.status_snapshot()
         self.assertEqual(snap["columns"]["mode"], "expanded")
-        self.assertEqual(snap["workspaces"]["mode"], "preview")
+        self.assertEqual(snap["workspaces"]["mode"], "bump")
         self.assertEqual(snap["center"]["mode"], "bump")
 
         self.coord.collapse_all()
         self.assertIsNone(self.coord.active_expanded_tab())
         self.assertEqual(self.columns.mode, EdgeTabMode.BUMP)
         self.assertEqual(self.workspaces.mode, EdgeTabMode.BUMP)
+
+    def test_no_preview_tab_opens_expanded_only_on_bump_click(self):
+        no_prev = EdgeTabStateMachine(
+            tab_id="noprev",
+            scheduler=self.sched,
+            has_preview=False,
+            expandable=True,
+        )
+        no_prev.set_hovered(True)
+        self.assertEqual(no_prev.mode, EdgeTabMode.BUMP)
+        no_prev.click_bump_or_preview()
+        self.assertEqual(no_prev.mode, EdgeTabMode.EXPANDED)
 
     def test_non_expandable_tab_toggles_bump_preview_and_dismisses(self):
         non_exp = EdgeTabStateMachine(
@@ -378,6 +429,42 @@ class EdgeTabAndCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.center.mode, IslandMode.COMPACT)
         self.assertFalse(self.center.focused)
         self.assertEqual(len(self.sched.timers), 1)
+
+    def test_five_tier_z_order_priority_hovered_preview_above_focused_expanded(self):
+        layers: dict[str, bool] = {}
+        svc = EdgeTabStateMachine(tab_id="services", scheduler=self.sched, hover_delay_ms=0, leave_delay_ms=200)
+        cal = EdgeTabStateMachine(tab_id="calendar", scheduler=self.sched, hover_delay_ms=0, leave_delay_ms=200)
+        self.coord.register("services", svc)
+        self.coord.register("calendar", cal)
+        for tid in ("columns", "workspaces", "services", "calendar", "center"):
+            self.coord.register_layer_callback(tid, lambda top, k=tid: layers.__setitem__(k, top))
+
+        # 1. Normal preview (columns) vs regular expanded (cal) -> expanded wins
+        self.columns.show_preview(from_user_action=True)
+        cal.open_expanded()
+        self.assertEqual(self.coord.prioritized_tabs(), ["calendar", "columns"])
+        self.assertTrue(layers["calendar"])
+        self.assertFalse(layers["columns"])
+
+        # 2. Expanded panel tier progression (focused > hovered > regular) > normal preview
+        cal.set_hovered(True)
+        self.assertEqual(self.coord.machine_priority_tier(cal), 3)
+        self.assertTrue(layers["calendar"])
+        cal.set_focused(True)
+        self.assertEqual(self.coord.machine_priority_tier(cal), 4)
+        self.assertTrue(layers["calendar"])
+
+        # 3. Hovered preview (columns) beats focused expanded (calendar) and moves on top!
+        self.columns.set_hovered(True)
+        self.assertEqual(self.coord.prioritized_tabs(), ["columns", "calendar"])
+        self.assertTrue(layers["columns"])
+        self.assertFalse(layers["calendar"])
+
+        # 4. Unhovering preview returns top layer immediately to focused expanded (calendar)
+        self.columns.set_hovered(False)
+        self.assertEqual(self.coord.prioritized_tabs()[0], "calendar")
+        self.assertTrue(layers["calendar"])
+        self.assertFalse(layers["columns"])
 
 
 if __name__ == "__main__":
