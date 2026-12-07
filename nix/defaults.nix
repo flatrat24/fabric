@@ -17,12 +17,14 @@ rec {
 
   borderWidth = 3;
   flareRadius = 14;
-  bumpWidth = 200;
+  bumpWidth = 75;
   bumpDepth = 5;
   bumpHoverPadding = 8;
   hoverDelayMs = 120;
   leaveDelayMs = 200;
   edgeMargin = 12;
+  floating = true;
+  floatingGap = 4;
 
   compactPaddingY = 6;
   compactPaddingX = 10;

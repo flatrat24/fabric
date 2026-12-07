@@ -41,6 +41,10 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.card_padding, 8)
         self.assertEqual(cfg.card_container_padding, 0)
         self.assertEqual(cfg.edge_margin, 12)
+        self.assertTrue(cfg.floating)
+        self.assertEqual(cfg.floating_gap, 4)
+        self.assertTrue(cfg.center.is_floating(cfg))
+        self.assertEqual(cfg.center.effective_floating_gap(cfg), 4)
         self.assertEqual(cfg.notification_card_width(), 412)
         self.assertEqual(cfg.opacity, 0.94)
         self.assertTrue(cfg.exclude_self_host)
@@ -55,7 +59,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.transition_ms, 250)
         self.assertEqual(cfg.border_width, 3)
         self.assertEqual(cfg.flare_radius, 14)
-        self.assertEqual(cfg.bump_width, 200)
+        self.assertEqual(cfg.bump_width, 75)
         self.assertEqual(cfg.bump_depth, 5)
         self.assertEqual(cfg.bump_hover_padding, 8)
         self.assertEqual(cfg.hover_delay_ms, 120)
@@ -63,30 +67,30 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(cfg.columns.enabled)
         self.assertEqual(cfg.columns.anchor, "top left")
         self.assertEqual(cfg.columns.margin_left, 48)
-        self.assertEqual(cfg.columns.bump_width, 200)
-        self.assertEqual(cfg.columns.bump_pixel_size(), (200, 5))
+        self.assertEqual(cfg.columns.bump_width, 75)
+        self.assertEqual(cfg.columns.bump_pixel_size(), (75, 5))
         self.assertTrue(cfg.workspaces.enabled)
         self.assertEqual(cfg.workspaces.edge, "left")
         self.assertEqual(cfg.workspaces.anchor, "top left")
         self.assertEqual(cfg.workspaces.margin_top, 48)
-        self.assertEqual(cfg.workspaces.bump_width, 200)
+        self.assertEqual(cfg.workspaces.bump_width, 75)
         self.assertEqual(cfg.workspaces.bump_depth, 5)
-        self.assertEqual(cfg.workspaces.bump_pixel_size(), (5, 200))
+        self.assertEqual(cfg.workspaces.bump_pixel_size(), (5, 75))
         self.assertTrue(cfg.services.enabled)
         self.assertEqual(cfg.services.anchor, "top right")
         self.assertEqual(cfg.services.margin_right, 48)
-        self.assertEqual(cfg.services.bump_width, 200)
+        self.assertEqual(cfg.services.bump_width, 75)
         self.assertTrue(cfg.center.enabled)
         self.assertEqual(cfg.center.edge, "top")
         self.assertEqual(cfg.center.anchor, "top")
-        self.assertEqual(cfg.center.bump_width, 200)
+        self.assertEqual(cfg.center.bump_width, 75)
         self.assertTrue(cfg.calendar_tab.enabled)
         self.assertEqual(cfg.calendar_tab.edge, "right")
         self.assertEqual(cfg.calendar_tab.anchor, "top right")
         self.assertEqual(cfg.calendar_tab.margin_top, 48)
-        self.assertEqual(cfg.calendar_tab.bump_width, 200)
+        self.assertEqual(cfg.calendar_tab.bump_width, 75)
         self.assertEqual(cfg.calendar_tab.bump_depth, 5)
-        self.assertEqual(cfg.calendar_tab.bump_pixel_size(), (5, 200))
+        self.assertEqual(cfg.calendar_tab.bump_pixel_size(), (5, 75))
         self.assertEqual(cfg.calendar.directory, "~/.calendar")
         self.assertTrue(cfg.calendar.ignore_hidden_dirs)
         self.assertEqual(cfg.remote_hosts, ())
@@ -130,10 +134,14 @@ class ConfigTests(unittest.TestCase):
                         "hoverDelayMs": 90,
                         "leaveDelayMs": 250,
                         "edgeMargin": 16,
+                        "floating": False,
+                        "floatingGap": 14,
                         "columns": {
                             "enabled": False,
                             "marginLeft": 64,
                             "edgeMargin": 20,
+                            "floating": True,
+                            "floatingGap": 6,
                         },
                         "workspaces": {
                             "marginTop": 110,
@@ -249,6 +257,12 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.hover_delay_ms, 90)
             self.assertEqual(cfg.leave_delay_ms, 250)
             self.assertEqual(cfg.edge_margin, 16)
+            self.assertFalse(cfg.floating)
+            self.assertEqual(cfg.floating_gap, 14)
+            self.assertFalse(cfg.center.is_floating(cfg))
+            self.assertEqual(cfg.center.effective_floating_gap(cfg), 14)
+            self.assertTrue(cfg.columns.is_floating(cfg))
+            self.assertEqual(cfg.columns.effective_floating_gap(cfg), 6)
             self.assertFalse(cfg.columns.enabled)
             self.assertEqual(cfg.columns.margin_left, 64)
             self.assertEqual(cfg.columns.edge_margin, 20)
@@ -505,6 +519,45 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(collect_button_labels(section.list_box), [DISMISS_ICON])
         section.refresh([rec_with_app])
         self.assertEqual(collect_button_labels(section.list_box), ["open", DISMISS_ICON])
+
+    def test_bump_width_aliases_and_bump_position_parsing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "config.json"
+            p.write_text(
+                json.dumps(
+                    {
+                        "bump-width": 84,
+                        "notifications": {
+                            "bump-width": 60,
+                            "bumpPosition": {
+                                "anchor": "top left",
+                                "direction": "right",
+                                "percent": 25,
+                            },
+                        },
+                        "workspaces": {
+                            "bump-position": {
+                                "anchor": "bottom left",
+                                "direction": "up",
+                                "percent": 30,
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = load_config(str(p))
+            self.assertEqual(cfg.bump_width, 84)
+            self.assertEqual(cfg.center.bump_width, 84)
+            self.assertEqual(cfg.notifications.bump_width, 60)
+            assert cfg.notifications.bump_position is not None
+            self.assertEqual(cfg.notifications.bump_position.anchor, "top left")
+            self.assertEqual(cfg.notifications.bump_position.direction, "right")
+            self.assertAlmostEqual(cfg.notifications.bump_position.percent, 25.0)
+            assert cfg.workspaces.bump_position is not None
+            self.assertEqual(cfg.workspaces.bump_position.anchor, "bottom left")
+            self.assertEqual(cfg.workspaces.bump_position.direction, "up")
+            self.assertAlmostEqual(cfg.workspaces.bump_position.percent, 30.0)
 
 
 if __name__ == "__main__":

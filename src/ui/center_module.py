@@ -198,9 +198,20 @@ class CenterModule(WidgetModule):
 
     def _padding_for_mode(self, mode: IslandMode) -> tuple[float, float, float, float]:
         cfg = self.config
-        edge = self._ctx.tab_config.edge if self._ctx is not None else "top"
+        tc = self._ctx.tab_config if self._ctx is not None else cfg.center
+        edge = tc.edge
         if mode == IslandMode.BUMP:
             return (0.0, 0.0, 0.0, 0.0)
+        if tc.is_floating(cfg):
+            if mode == IslandMode.COMPACT:
+                return (
+                    float(cfg.compact_padding_y),
+                    float(cfg.compact_padding_x),
+                    float(cfg.compact_padding_y),
+                    float(cfg.compact_padding_x),
+                )
+            pad = float(cfg.expanded_padding)
+            return (pad, pad, pad, pad)
         if edge in ("left", "right"):
             py = float(cfg.flare_radius + cfg.compact_padding_y if mode == IslandMode.COMPACT else cfg.flare_radius + cfg.expanded_padding)
             if mode == IslandMode.COMPACT:

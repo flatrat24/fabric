@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 
 def window_display_title(win: WindowInfo) -> str:
+    """Return the shortest non-empty display title for a Niri window."""
     return win.title.strip() or win.app_id.strip() or f"window {win.id}"
 
 

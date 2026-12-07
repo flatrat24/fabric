@@ -44,6 +44,7 @@ ALL_SHELL_CLASSES = (
     "temp-notification",
     "temp-notification-critical",
     "temp-music",
+    "floating",
     "hovered",
     "focused",
 )
@@ -161,8 +162,14 @@ class IslandModuleWindow(WaylandWindow):
         self.tab_config = tab_config
         self._edge = tab_config.edge if tab_config.edge in ("top", "bottom", "left", "right") else "top"
         self._anchor_tokens = _anchor_tokens(tab_config.anchor, self._edge)
-        self._edge_centered = _is_edge_centered(self._edge, self._anchor_tokens)
-        self._layer_anchor = _layer_anchor_tokens(self._edge, self._anchor_tokens)
+        self._edge_centered = (
+            tab_config.bump_position is None and _is_edge_centered(self._edge, self._anchor_tokens)
+        )
+        self._layer_anchor = (
+            ({self._edge, "top"} if self._edge in ("left", "right") else {self._edge, "left"})
+            if tab_config.bump_position is not None
+            else _layer_anchor_tokens(self._edge, self._anchor_tokens)
+        )
         self._expand_below_preview = bool(getattr(module, "expand_below_preview", False))
         self._panel_orientation = (
             "v" if (self._expand_below_preview or self._edge in ("top", "bottom")) else "h"
@@ -219,6 +226,10 @@ class IslandModuleWindow(WaylandWindow):
         self._anim_from_hp: float = self._applied_hp
         self._anim_to_hp: float = self._applied_hp
         self._applied_hp_int: int = -1
+        self._applied_edge_gap: float = 0.0
+        self._anim_from_edge_gap: float = 0.0
+        self._anim_to_edge_gap: float = 0.0
+        self._applied_edge_gap_int: int = -1
         self._anim_from_expand_cross: float | None = None
         self._anim_to_expand_cross: float | None = None
         self._applied_expand_cross: int | None = None
@@ -415,6 +426,7 @@ class IslandModuleWindow(WaylandWindow):
             flare_radius=6,
             bottom_radius=4,
             border_width=0.0,
+            floating=False,
             arm_provider=self.module.get_arm_bounds,
             h_align=h_align,
             v_align=v_align,
@@ -503,6 +515,37 @@ class IslandModuleWindow(WaylandWindow):
             pass
         return self.niri.get_monitor_workarea_size(mon)
 
+    def _calculated_bump_center(self, mon_w: int, mon_h: int) -> float | None:
+        pos = self.tab_config.bump_position
+        if pos is None:
+            return None
+        pos_tokens = {tok.strip().lower() for tok in (pos.anchor or "").split() if tok.strip()}
+        frac = max(0.0, min(100.0, float(pos.percent))) / 100.0
+        direction = pos.direction.strip().lower()
+        if self._edge in ("top", "bottom"):
+            if "left" in pos_tokens and "right" not in pos_tokens:
+                anchor_coord = 0.0
+            elif "right" in pos_tokens and "left" not in pos_tokens:
+                anchor_coord = float(mon_w)
+            else:
+                anchor_coord = float(mon_w) * 0.5
+            if direction == "right":
+                return anchor_coord + frac * float(mon_w)
+            if direction == "left":
+                return anchor_coord - frac * float(mon_w)
+            return anchor_coord
+        if "top" in pos_tokens and "bottom" not in pos_tokens:
+            anchor_coord = 0.0
+        elif "bottom" in pos_tokens and "top" not in pos_tokens:
+            anchor_coord = float(mon_h)
+        else:
+            anchor_coord = float(mon_h) * 0.5
+        if direction == "down":
+            return anchor_coord + frac * float(mon_h)
+        if direction == "up":
+            return anchor_coord - frac * float(mon_h)
+        return anchor_coord
+
     def _margin_tuple_for_hp(
         self,
         hp: int,
@@ -531,15 +574,20 @@ class IslandModuleWindow(WaylandWindow):
             and self._applied_margin_tuple[0] >= 0
             and self.module.is_hover_preview_active()
         )
+        calc_center = self._calculated_bump_center(mon_w, mon_h)
         if self._edge in ("top", "bottom"):
             vis_w = max(1, (win_w if win_w > 0 else tc.bump_width + 2 * hp) - 2 * hp)
-            if "left" in tok and "right" not in tok:
-                orig_start = tc.margin_left
+            if calc_center is not None:
+                center_x = max(tc.bump_width * 0.5, min(float(mon_w) - tc.bump_width * 0.5, calc_center))
+                orig_start = max(0, min(max(0, mon_w - tc.bump_width), int(round(center_x - tc.bump_width * 0.5))))
             else:
-                orig_start = max(0, mon_w - tc.margin_right - tc.bump_width)
-            center_x = orig_start + tc.bump_width * 0.5
-            min_left = clr if (vis_w > tc.bump_width or orig_start >= clr) else orig_start
-            max_left = max(min_left, mon_w - clr - vis_w)
+                if "left" in tok and "right" not in tok:
+                    orig_start = tc.margin_left
+                else:
+                    orig_start = max(0, mon_w - tc.margin_right - tc.bump_width)
+                center_x = orig_start + tc.bump_width * 0.5
+            min_left = clr if (vis_w > tc.bump_width or (orig_start >= clr and calc_center is None)) else min(clr, orig_start)
+            max_left = max(min_left, (mon_w - vis_w) if (vis_w <= tc.bump_width and calc_center is not None) else (mon_w - clr - vis_w))
             desired_x = (
                 self._applied_margin_tuple[3] + hp
                 if preserve_pos
@@ -550,13 +598,17 @@ class IslandModuleWindow(WaylandWindow):
             mr = 0
         else:
             vis_h = max(1, (win_h if win_h > 0 else tc.bump_width + 2 * hp) - 2 * hp)
-            if "top" in tok and "bottom" not in tok:
-                orig_start = tc.margin_top
+            if calc_center is not None:
+                center_y = max(tc.bump_width * 0.5, min(float(mon_h) - tc.bump_width * 0.5, calc_center))
+                orig_start = max(0, min(max(0, mon_h - tc.bump_width), int(round(center_y - tc.bump_width * 0.5))))
             else:
-                orig_start = max(0, mon_h - tc.margin_bottom - tc.bump_width)
-            center_y = orig_start + tc.bump_width * 0.5
-            min_top = clr if (vis_h > tc.bump_width or orig_start >= clr) else orig_start
-            max_top = max(min_top, mon_h - clr - vis_h)
+                if "top" in tok and "bottom" not in tok:
+                    orig_start = tc.margin_top
+                else:
+                    orig_start = max(0, mon_h - tc.margin_bottom - tc.bump_width)
+                center_y = orig_start + tc.bump_width * 0.5
+            min_top = clr if (vis_h > tc.bump_width or (orig_start >= clr and calc_center is None)) else min(clr, orig_start)
+            max_top = max(min_top, (mon_h - vis_h) if (vis_h <= tc.bump_width and calc_center is not None) else (mon_h - clr - vis_h))
             desired_y = (
                 self._applied_margin_tuple[0] + hp
                 if preserve_pos
@@ -581,19 +633,34 @@ class IslandModuleWindow(WaylandWindow):
             self._applied_margin_tuple = margins
             self.margin = margins
 
-    def _apply_hover_padding(self, hp_val: float) -> None:
+    def _is_floating_enabled(self) -> bool:
+        return self.tab_config.is_floating(self.config)
+
+    def _effective_floating_gap(self) -> int:
+        return self.tab_config.effective_floating_gap(self.config) if self._is_floating_enabled() else 0
+
+    def _apply_hover_padding(self, hp_val: float, edge_gap_val: float | None = None) -> None:
         hp_i = max(0, int(round(hp_val)))
-        if hp_i == self._applied_hp_int:
+        gap_i = (
+            max(0, int(round(self._applied_edge_gap)))
+            if edge_gap_val is None
+            else max(0, int(round(edge_gap_val)))
+        )
+        if hp_i == self._applied_hp_int and gap_i == self._applied_edge_gap_int:
             return
         self._applied_hp_int = hp_i
-        self.shell.set_margin_top(0 if self._edge == "top" else hp_i)
-        self.shell.set_margin_right(0 if self._edge == "right" else hp_i)
-        self.shell.set_margin_bottom(0 if self._edge == "bottom" else hp_i)
-        self.shell.set_margin_left(0 if self._edge == "left" else hp_i)
+        self._applied_edge_gap_int = gap_i
+        self.shell.set_margin_top(gap_i if self._edge == "top" else hp_i)
+        self.shell.set_margin_right(gap_i if self._edge == "right" else hp_i)
+        self.shell.set_margin_bottom(gap_i if self._edge == "bottom" else hp_i)
+        self.shell.set_margin_left(gap_i if self._edge == "left" else hp_i)
         self._apply_window_margins(hp=hp_i)
 
     def _default_active_padding(self) -> tuple[float, float, float, float]:
         cfg = self.config
+        if self._is_floating_enabled():
+            pad = float(cfg.expanded_padding)
+            return (pad, pad, pad, pad)
         if self._edge == "left":
             py = float(cfg.flare_radius + cfg.expanded_padding)
             px = float(cfg.expanded_padding)
@@ -651,6 +718,7 @@ class IslandModuleWindow(WaylandWindow):
         self.module.on_apply_constraints(safe_max_w, safe_max_h)
         if self._mode_is_expanded() and self._anim_to_expand_cross is None:
             self._apply_expand_cross_cap(max(1, int(round(self._expanded_target_cross()))))
+        self._apply_window_margins()
         self._schedule_size_sync()
 
     def _mode_is_expanded(self) -> bool:
@@ -1150,6 +1218,8 @@ class IslandModuleWindow(WaylandWindow):
         self._anim_to_radii = self._applied_radii
         self._anim_from_hp = self._applied_hp
         self._anim_to_hp = self._applied_hp
+        self._anim_from_edge_gap = self._applied_edge_gap
+        self._anim_to_edge_gap = self._applied_edge_gap
         self._anim_from_expand_cross = float(from_cross)
         self._anim_to_expand_cross = float(to_cross)
         self._apply_expand_cross_cap(max(1, int(round(from_cross))))
@@ -1172,6 +1242,7 @@ class IslandModuleWindow(WaylandWindow):
         border: float,
         radii: tuple[float, float],
         hover_padding: float,
+        edge_gap: float = 0.0,
         expand_from_cross: float | None = None,
         expand_to_cross: float | None = None,
     ) -> None:
@@ -1179,6 +1250,7 @@ class IslandModuleWindow(WaylandWindow):
         self._anim_from_padding, self._anim_to_padding = self._applied_padding, padding
         self._anim_from_radii, self._anim_to_radii = self._applied_radii, radii
         self._anim_from_hp, self._anim_to_hp = self._applied_hp, float(hover_padding)
+        self._anim_from_edge_gap, self._anim_to_edge_gap = self._applied_edge_gap, float(edge_gap)
         self._anim_from_expand_cross = expand_from_cross
         self._anim_to_expand_cross = expand_to_cross
 
@@ -1226,7 +1298,9 @@ class IslandModuleWindow(WaylandWindow):
 
         hp = lerp(self._anim_from_hp, self._anim_to_hp, eased)
         self._applied_hp = hp
-        self._apply_hover_padding(hp)
+        edge_gap = lerp(self._anim_from_edge_gap, self._anim_to_edge_gap, eased)
+        self._applied_edge_gap = edge_gap
+        self._apply_hover_padding(hp, edge_gap)
 
         if self._anim_from_expand_cross is not None and self._anim_to_expand_cross is not None:
             if self._mode_is_expanded():
@@ -1409,11 +1483,12 @@ class IslandModuleWindow(WaylandWindow):
         y_bot = min(max(1, sh.height), int(arm[2]) + bw)
         if self._edge == "right":
             x_split = max(1, sh.width - x_mid)
+            edge_pad = max(0, self._applied_edge_gap_int)
             region = cairo.Region(
                 cairo.RectangleInt(
                     max(0, sh.x + x_split - bw),
                     max(0, sh.y),
-                    min(max(1, sh.width), x_mid + bw),
+                    min(max(1, sh.width), x_mid + bw) + edge_pad,
                     max(1, sh.height),
                 )
             )
@@ -1421,11 +1496,13 @@ class IslandModuleWindow(WaylandWindow):
             arm_h = max(1, y_bot - y_top)
             region.union(cairo.RectangleInt(max(0, sh.x), max(0, sh.y + y_top), arm_w, arm_h))
         else:
+            edge_pad = max(0, self._applied_edge_gap_int) if self._edge == "left" else 0
+            base_x = 0 if edge_pad > 0 else max(0, sh.x)
             region = cairo.Region(
                 cairo.RectangleInt(
-                    max(0, sh.x),
+                    base_x,
                     max(0, sh.y),
-                    min(max(1, sh.width), x_mid + bw),
+                    (sh.x - base_x) + min(max(1, sh.width), x_mid + bw),
                     max(1, sh.height),
                 )
             )
@@ -1528,6 +1605,11 @@ class IslandModuleWindow(WaylandWindow):
         for cls in pres.style_classes:
             ctx.add_class(cls)
 
+        is_floating = mode_val != "bump" and self._is_floating_enabled()
+        self.shell.set_floating(is_floating)
+        if is_floating:
+            ctx.add_class("floating")
+
         if pres.enable_1s_tick:
             self._start_visible_timers()
         else:
@@ -1581,6 +1663,7 @@ class IslandModuleWindow(WaylandWindow):
                     border=0.0,
                     radii=(6.0, pres.bottom_radius),
                     hover_padding=float(self.tab_config.hover_padding),
+                    edge_gap=0.0,
                     expand_from_cross=expand_from_cross,
                     expand_to_cross=expand_to_cross,
                 )
@@ -1620,6 +1703,7 @@ class IslandModuleWindow(WaylandWindow):
                 border=border,
                 radii=(flare, float(pres.bottom_radius)),
                 hover_padding=0.0,
+                edge_gap=float(self._effective_floating_gap()),
                 expand_from_cross=expand_from_cross,
                 expand_to_cross=expand_to_cross,
             )

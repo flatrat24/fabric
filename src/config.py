@@ -15,7 +15,7 @@ DEFAULT_MAX_EXPANDED_WIDTH = 500
 DEFAULT_TRANSITION_MS = 250
 DEFAULT_BORDER_WIDTH = 3
 DEFAULT_FLARE_RADIUS = 14
-DEFAULT_BUMP_WIDTH = 200
+DEFAULT_BUMP_WIDTH = 75
 DEFAULT_BUMP_DEPTH = 5
 DEFAULT_COMPACT_PADDING_Y = 6
 DEFAULT_COMPACT_PADDING_X = 10
@@ -30,6 +30,8 @@ DEFAULT_BUMP_HOVER_PADDING = 8
 DEFAULT_HOVER_DELAY_MS = 120
 DEFAULT_LEAVE_DELAY_MS = 200
 DEFAULT_EDGE_MARGIN = 12
+DEFAULT_FLOATING = True
+DEFAULT_FLOATING_GAP = 4
 DEFAULT_RECORDING_FILENAME_FORMAT = "Recording from %Y-%m-%d %H-%M-%S"
 DEFAULT_RECORDING_EXTENSION = "ogv"
 DEFAULT_RECORDING_COUNTDOWN_S = 3
@@ -40,6 +42,16 @@ DEFAULT_ELLIPSIZED_TEXT_SCROLL = "always"
 VALID_ELLIPSIZED_SCROLL_MODES = ("always", "hover", "never")
 
 VALID_EDGES = ("top", "bottom", "left", "right")
+VALID_BUMP_DIRECTIONS = ("left", "right", "up", "down")
+
+
+@dataclass(frozen=True)
+class BumpPositionConfig:
+    """Calculated bump placement along the attached screen edge using anchor, direction, and percent."""
+
+    anchor: str = "top left"
+    direction: str = "right"  # "left" | "right" | "up" | "down"
+    percent: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -61,8 +73,8 @@ class EdgeTabConfig:
     margin_right: int = 0
     margin_bottom: int = 0
     margin_left: int = 0
-    bump_width: int = 100
-    bump_depth: int = 5
+    bump_width: int = DEFAULT_BUMP_WIDTH
+    bump_depth: int = DEFAULT_BUMP_DEPTH
     hover_padding: int = DEFAULT_BUMP_HOVER_PADDING
     hover_delay_ms: int = DEFAULT_HOVER_DELAY_MS
     leave_delay_ms: int = DEFAULT_LEAVE_DELAY_MS
@@ -72,6 +84,9 @@ class EdgeTabConfig:
     max_expanded_height: int = 520
     opacity: float | None = None
     edge_margin: int | None = None
+    floating: bool | None = None
+    floating_gap: int | None = None
+    bump_position: BumpPositionConfig | None = None
 
     def bump_pixel_size(self) -> tuple[int, int]:
         """Return `(width_px, height_px)` accounting for horizontal vs. vertical edge orientation."""
@@ -79,11 +94,21 @@ class EdgeTabConfig:
             return (self.bump_depth, self.bump_width)
         return (self.bump_width, self.bump_depth)
 
+    def is_floating(self, config: IslandConfig) -> bool:
+        """Return whether non-bump states float near the edge rather than attaching flush."""
+        return self.floating if self.floating is not None else config.floating
+
+    def effective_floating_gap(self, config: IslandConfig) -> int:
+        """Return gap in pixels between screen edge and floating non-bump shell."""
+        raw = self.floating_gap if self.floating_gap is not None else config.floating_gap
+        return max(0, int(raw))
+
 
 WidgetPlacementConfig = EdgeTabConfig
 
 
 def default_center_tab_config() -> EdgeTabConfig:
+    """Return default placement and size settings for the center widget."""
     return EdgeTabConfig(
         enabled=True,
         edge="top",
@@ -102,6 +127,7 @@ def default_center_tab_config() -> EdgeTabConfig:
 
 
 def default_notifications_tab_config() -> EdgeTabConfig:
+    """Return default placement and size settings for the notifications widget."""
     return EdgeTabConfig(
         enabled=True,
         edge="top",
@@ -120,6 +146,7 @@ def default_notifications_tab_config() -> EdgeTabConfig:
 
 
 def default_audio_visual_tab_config() -> EdgeTabConfig:
+    """Return default placement and size settings for the audio-visual widget."""
     return EdgeTabConfig(
         enabled=True,
         edge="top",
@@ -138,6 +165,7 @@ def default_audio_visual_tab_config() -> EdgeTabConfig:
 
 
 def default_columns_tab_config() -> EdgeTabConfig:
+    """Return default placement and size settings for the columns widget."""
     return EdgeTabConfig(
         enabled=True,
         edge="top",
@@ -146,8 +174,8 @@ def default_columns_tab_config() -> EdgeTabConfig:
         margin_right=0,
         margin_bottom=0,
         margin_left=48,
-        bump_width=200,
-        bump_depth=5,
+        bump_width=DEFAULT_BUMP_WIDTH,
+        bump_depth=DEFAULT_BUMP_DEPTH,
         max_preview_width=360,
         max_preview_height=180,
         max_expanded_width=400,
@@ -156,6 +184,7 @@ def default_columns_tab_config() -> EdgeTabConfig:
 
 
 def default_workspaces_tab_config() -> EdgeTabConfig:
+    """Return default placement and size settings for the workspaces widget."""
     return EdgeTabConfig(
         enabled=True,
         edge="left",
@@ -164,8 +193,8 @@ def default_workspaces_tab_config() -> EdgeTabConfig:
         margin_right=0,
         margin_bottom=0,
         margin_left=0,
-        bump_width=200,
-        bump_depth=5,
+        bump_width=DEFAULT_BUMP_WIDTH,
+        bump_depth=DEFAULT_BUMP_DEPTH,
         max_preview_width=96,
         max_preview_height=420,
         max_expanded_width=380,
@@ -174,6 +203,7 @@ def default_workspaces_tab_config() -> EdgeTabConfig:
 
 
 def default_services_tab_config() -> EdgeTabConfig:
+    """Return default placement and size settings for the services widget."""
     return EdgeTabConfig(
         enabled=True,
         edge="top",
@@ -182,8 +212,8 @@ def default_services_tab_config() -> EdgeTabConfig:
         margin_right=48,
         margin_bottom=0,
         margin_left=0,
-        bump_width=200,
-        bump_depth=5,
+        bump_width=DEFAULT_BUMP_WIDTH,
+        bump_depth=DEFAULT_BUMP_DEPTH,
         max_preview_width=300,
         max_preview_height=120,
         max_expanded_width=400,
@@ -192,6 +222,7 @@ def default_services_tab_config() -> EdgeTabConfig:
 
 
 def default_calendar_tab_config() -> EdgeTabConfig:
+    """Return default placement and size settings for the calendar widget."""
     return EdgeTabConfig(
         enabled=True,
         edge="right",
@@ -200,8 +231,8 @@ def default_calendar_tab_config() -> EdgeTabConfig:
         margin_right=0,
         margin_bottom=0,
         margin_left=0,
-        bump_width=200,
-        bump_depth=5,
+        bump_width=DEFAULT_BUMP_WIDTH,
+        bump_depth=DEFAULT_BUMP_DEPTH,
         max_preview_width=440,
         max_preview_height=160,
         max_expanded_width=720,
@@ -294,6 +325,8 @@ class IslandConfig:
     leave_delay_ms: int = DEFAULT_LEAVE_DELAY_MS
     opacity: float = DEFAULT_OPACITY
     edge_margin: int = DEFAULT_EDGE_MARGIN
+    floating: bool = DEFAULT_FLOATING
+    floating_gap: int = DEFAULT_FLOATING_GAP
     exclude_self_host: bool = True
     ellipsized_text_scroll: str = DEFAULT_ELLIPSIZED_TEXT_SCROLL
     audio_visual_sections: AudioVisualSectionsConfig = field(default_factory=AudioVisualSectionsConfig)
@@ -386,6 +419,31 @@ def _clamp_int(value: Any, default: int, minimum: int = 1) -> int:
         return default
 
 
+def _first_present(d: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in d and d[key] is not None:
+            return d[key]
+    return None
+
+
+def _parse_bump_position(raw: Any, *, edge: str, anchor: str) -> BumpPositionConfig | None:
+    if not isinstance(raw, dict):
+        return None
+    raw_dir = str(raw.get("direction") or "").strip().lower()
+    if raw_dir not in VALID_BUMP_DIRECTIONS:
+        return None
+    try:
+        pct = float(raw.get("percent"))
+    except (TypeError, ValueError):
+        return None
+    pct = max(0.0, min(100.0, pct))
+    raw_anchor = raw.get("anchor")
+    anchor_str = str(raw_anchor).strip().lower() if raw_anchor is not None and str(raw_anchor).strip() else anchor
+    if not anchor_str:
+        anchor_str = edge
+    return BumpPositionConfig(anchor=anchor_str, direction=raw_dir, percent=pct)
+
+
 def _strip_cidr(address: str) -> str:
     return address.split("/", 1)[0].strip()
 
@@ -426,6 +484,14 @@ def _parse_edge_tab(
     )
     fallback_bw = defaults.bump_width if global_bump_width is None else global_bump_width
     fallback_bd = defaults.bump_depth if global_bump_depth is None else global_bump_depth
+    raw_bump_width = _first_present(d, "bumpWidth", "bump-width", "bump_width")
+    raw_bump_depth = _first_present(d, "bumpDepth", "bump-depth", "bump_depth", "bumpHeight")
+    raw_bump_pos = _first_present(d, "bumpPosition", "bump-position", "bump_position")
+    bump_pos = (
+        _parse_bump_position(raw_bump_pos, edge=edge, anchor=anchor)
+        if raw_bump_pos is not None
+        else defaults.bump_position
+    )
     return EdgeTabConfig(
         enabled=enabled,
         edge=edge,
@@ -434,12 +500,8 @@ def _parse_edge_tab(
         margin_right=_clamp_int(d.get("marginRight"), defaults.margin_right, minimum=0),
         margin_bottom=_clamp_int(d.get("marginBottom"), defaults.margin_bottom, minimum=0),
         margin_left=_clamp_int(d.get("marginLeft"), defaults.margin_left, minimum=0),
-        bump_width=_clamp_int(d.get("bumpWidth"), fallback_bw, minimum=2),
-        bump_depth=_clamp_int(
-            d.get("bumpDepth") if d.get("bumpDepth") is not None else d.get("bumpHeight"),
-            fallback_bd,
-            minimum=2,
-        ),
+        bump_width=_clamp_int(raw_bump_width, fallback_bw, minimum=2),
+        bump_depth=_clamp_int(raw_bump_depth, fallback_bd, minimum=2),
         hover_padding=_clamp_int(d.get("hoverPadding"), global_hover_padding, minimum=0),
         hover_delay_ms=_clamp_int(d.get("hoverDelayMs"), global_hover_delay, minimum=0),
         leave_delay_ms=_clamp_int(d.get("leaveDelayMs"), global_leave_delay, minimum=0),
@@ -461,6 +523,13 @@ def _parse_edge_tab(
             if d.get("edgeMargin") is not None
             else defaults.edge_margin
         ),
+        floating=d.get("floating") if isinstance(d.get("floating"), bool) else defaults.floating,
+        floating_gap=(
+            _clamp_int(d.get("floatingGap"), 0, minimum=0)
+            if d.get("floatingGap") is not None
+            else defaults.floating_gap
+        ),
+        bump_position=bump_pos,
     )
 
 
@@ -616,9 +685,13 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         raw.get("maxExpandedWidth"), DEFAULT_MAX_EXPANDED_WIDTH, minimum=280
     )
     margin_top = _clamp_int(raw.get("marginTop"), 0, minimum=0)
-    bump_width = _clamp_int(raw.get("bumpWidth"), DEFAULT_BUMP_WIDTH, minimum=2)
+    bump_width = _clamp_int(
+        _first_present(raw, "bumpWidth", "bump-width", "bump_width"),
+        DEFAULT_BUMP_WIDTH,
+        minimum=2,
+    )
     bump_depth = _clamp_int(
-        raw.get("bumpDepth") if raw.get("bumpDepth") is not None else raw.get("bumpHeight"),
+        _first_present(raw, "bumpDepth", "bump-depth", "bump_depth", "bumpHeight"),
         DEFAULT_BUMP_DEPTH,
         minimum=2,
     )
@@ -732,6 +805,8 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         leave_delay_ms=leave_delay,
         opacity=opacity_val,
         edge_margin=_clamp_int(raw.get("edgeMargin"), DEFAULT_EDGE_MARGIN, minimum=0),
+        floating=raw.get("floating") if isinstance(raw.get("floating"), bool) else DEFAULT_FLOATING,
+        floating_gap=_clamp_int(raw.get("floatingGap"), DEFAULT_FLOATING_GAP, minimum=0),
         exclude_self_host=exclude_self_host,
         ellipsized_text_scroll=scroll_mode,
         audio_visual_sections=av_sections,

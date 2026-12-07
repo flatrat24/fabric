@@ -50,6 +50,7 @@
     marginLeft = tab.marginLeft;
     bumpWidth = if (tab.bumpWidth or null) != null then tab.bumpWidth else globals.bumpWidth;
     bumpDepth = if (tab.bumpDepth or null) != null then tab.bumpDepth else globals.bumpDepth;
+    bumpPosition = tab.bumpPosition or null;
     hoverPadding = if (tab.hoverPadding or null) != null then tab.hoverPadding else globals.bumpHoverPadding;
     hoverDelayMs = if (tab.hoverDelayMs or null) != null then tab.hoverDelayMs else globals.hoverDelayMs;
     leaveDelayMs = if (tab.leaveDelayMs or null) != null then tab.leaveDelayMs else globals.leaveDelayMs;
@@ -59,6 +60,8 @@
     maxExpandedHeight = tab.maxExpandedHeight;
     opacity = tab.opacity or null;
     edgeMargin = tab.edgeMargin or null;
+    floating = tab.floating or null;
+    floatingGap = tab.floatingGap or null;
   };
 
   mkTabJson = mkTabJsonWithGlobals sharedDefaults;
@@ -109,8 +112,8 @@
     fg01 = normalizeHex mergedPalette.fg01;
     fg02 = normalizeHex mergedPalette.fg02;
     grey00 = normalizeHex mergedPalette.grey00;
-    grey01 = normalizeHex mergedPalette.grey01;
     grey02 = normalizeHex mergedPalette.grey02;
+    grey02_rgb = hexToRgbStr mergedPalette.grey02;
     base01 = urgentHex;
     base02 = activeHex;
     base03 = brightnessHex;
@@ -165,6 +168,8 @@
     hoverDelayMs = cfg.hoverDelayMs;
     leaveDelayMs = cfg.leaveDelayMs;
     edgeMargin = cfg.edgeMargin;
+    floating = cfg.floating;
+    floatingGap = cfg.floatingGap;
     opacity = cfg.opacity;
     excludeSelfHost = cfg.excludeSelfHost;
     center = mkTabJsonWithGlobals cfg cfg.center;
@@ -215,6 +220,8 @@
     hoverDelayMs = sharedDefaults.hoverDelayMs;
     leaveDelayMs = sharedDefaults.leaveDelayMs;
     edgeMargin = sharedDefaults.edgeMargin;
+    floating = sharedDefaults.floating;
+    floatingGap = sharedDefaults.floatingGap;
     opacity = sharedDefaults.opacity;
     excludeSelfHost = sharedDefaults.excludeSelfHost;
     center = mkTabJsonWithGlobals sharedDefaults sharedDefaults.center;
@@ -283,6 +290,7 @@ in {
 
     nativeBuildInputs = [
       pkgs.gobject-introspection
+      pkgs.installShellFiles
       pkgs.makeWrapper
       pkgs.wrapGAppsHook3
     ];
@@ -331,6 +339,12 @@ in {
           pkgs.gtk3
           pkgs.pango
         ]}
+
+      PYTHONPATH="$out/lib/fabric-island" ${pythonEnv}/bin/python3 -m src.completions --out-dir "$TMPDIR/completions"
+      installShellCompletion --bash --name fabricctl "$TMPDIR/completions/fabricctl.bash"
+      installShellCompletion --zsh --name _fabricctl "$TMPDIR/completions/_fabricctl"
+      installShellCompletion --fish --name fabricctl.fish "$TMPDIR/completions/fabricctl.fish"
+      installShellCompletion --nushell --name fabricctl.nu "$TMPDIR/completions/fabricctl.nu"
       runHook postInstall
     '';
 

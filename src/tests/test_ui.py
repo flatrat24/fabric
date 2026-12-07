@@ -484,17 +484,49 @@ class UiWidgetTests(unittest.TestCase):
                 self.assertFalse(win._anim_interaction_locked)
                 self.assertFalse(win.top_click_box.get_above_child())
 
-                # Smoke test Cairo path tracing on all 4 edges
+                # Smoke test Cairo path tracing on all 4 edges (attached and floating)
                 surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 240, 180)
                 cr = cairo.Context(surf)
-                shell = IslandShellBox(attached_edge=edge, border_width=3.0)
-                rect = Gdk.Rectangle()
-                rect.x = 0
-                rect.y = 0
-                rect.width = 240
-                rect.height = 180
-                shell.size_allocate(rect)
-                shell.do_draw(cr)
+                for is_float in (False, True):
+                    shell = IslandShellBox(
+                        attached_edge=edge,
+                        border_width=3.0,
+                        floating=is_float,
+                        arm_provider=(lambda: (80.0, 20.0, 120.0)) if edge in ("left", "right") else None,
+                    )
+                    rect = Gdk.Rectangle()
+                    rect.x = 0
+                    rect.y = 0
+                    rect.width = 240
+                    rect.height = 180
+                    shell.size_allocate(rect)
+                    shell.do_draw(cr)
+
+                # Verify floating keeps bump attached and floats preview/expanded cosmetically
+                self.assertTrue(win.shell._floating)
+                self.assertTrue(win.shell.get_style_context().has_class("floating"))
+                gap = (
+                    win.shell.get_margin_top() if edge == "top"
+                    else win.shell.get_margin_bottom() if edge == "bottom"
+                    else win.shell.get_margin_left() if edge == "left"
+                    else win.shell.get_margin_right()
+                )
+                self.assertEqual(gap, 4)
+                win.hide_to_bump()
+                win._cancel_anim_ticks()
+                win._style_end_us = 0
+                win._size_end_us = 0
+                win._hard_cap_us = 0
+                win._step_animation()
+                self.assertFalse(win.shell._floating)
+                self.assertFalse(win.shell.get_style_context().has_class("floating"))
+                bump_gap = (
+                    win.shell.get_margin_top() if edge == "top"
+                    else win.shell.get_margin_bottom() if edge == "bottom"
+                    else win.shell.get_margin_left() if edge == "left"
+                    else win.shell.get_margin_right()
+                )
+                self.assertEqual(bump_gap, 0)
             finally:
                 win.shutdown()
 
@@ -1223,6 +1255,76 @@ class UiWidgetTests(unittest.TestCase):
             self.assertEqual(av_win2.state.mode, EdgeTabMode.BUMP)
         finally:
             av_win2.shutdown()
+            niri.shutdown()
+
+    def test_bump_width_preferred_size_and_calculated_position(self):
+        Gtk = _require_gtk(self)
+        from unittest.mock import patch
+
+        from src.config import BumpPositionConfig, EdgeTabConfig, IslandConfig
+        from src.services.niri import NiriIntegration
+        from src.state import TabCoordinator
+        from src.ui.notifications_tab import NotificationsModule
+        from src.ui.shell import GLibTimerScheduler, IslandModuleWindow
+        from src.ui.workspaces_tab import WorkspacesModule
+
+        cfg = IslandConfig(reduced_motion=True, transition_ms=0, floating=True, floating_gap=8)
+        niri = NiriIntegration(start_stream=False)
+        try:
+            # Horizontal calculated position: center at 25% of 1000px = 250 -> bump [210, 290]
+            h_tc = EdgeTabConfig(
+                edge="top",
+                anchor="top",
+                bump_width=80,
+                bump_depth=5,
+                hover_padding=8,
+                bump_position=BumpPositionConfig(anchor="top left", direction="right", percent=25.0),
+            )
+            h_win = IslandModuleWindow(
+                module=NotificationsModule(),
+                config=cfg,
+                tab_config=h_tc,
+                niri=niri,
+                scheduler=GLibTimerScheduler(),
+                coordinator=TabCoordinator(),
+            )
+            try:
+                self.assertEqual(h_win.bump_view.get_preferred_width(), (80, 80))
+                self.assertEqual(h_win.bump_view.get_preferred_height(), (5, 5))
+                with patch.object(h_win, "_get_monitor_size", return_value=(1000, 800)):
+                    margins = h_win._margin_tuple_for_hp(8, size=(80 + 16, 5 + 8))
+                    # shell_x = 250 - 40 = 210; ml = 210 - hp(8) = 202
+                    self.assertEqual(margins[3], 202)
+
+                    # Vertical calculated position: 30% up from bottom (800 -> center at 560)
+                    v_tc = EdgeTabConfig(
+                        edge="left",
+                        anchor="left",
+                        bump_width=60,
+                        bump_depth=5,
+                        hover_padding=8,
+                        bump_position=BumpPositionConfig(anchor="bottom left", direction="up", percent=30.0),
+                    )
+                    v_win = IslandModuleWindow(
+                        module=WorkspacesModule(),
+                        config=cfg,
+                        tab_config=v_tc,
+                        niri=niri,
+                        scheduler=GLibTimerScheduler(),
+                        coordinator=TabCoordinator(),
+                    )
+                    try:
+                        self.assertEqual(v_win.bump_view.get_preferred_width(), (5, 5))
+                        self.assertEqual(v_win.bump_view.get_preferred_height(), (60, 60))
+                        with patch.object(v_win, "_get_monitor_size", return_value=(1000, 800)):
+                            v_margins = v_win._margin_tuple_for_hp(8, size=(5 + 8, 60 + 16))
+                            # center_y = 800 - 240 = 560; shell_y = 560 - 30 = 530; mt = 530 - 8 = 522
+                            self.assertEqual(v_margins[0], 522)
+                    finally:
+                        v_win.shutdown()
+            finally:
+                h_win.shutdown()
+        finally:
             niri.shutdown()
 
 

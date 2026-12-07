@@ -647,12 +647,19 @@ class BumpElement(Gtk.Box):
         if name:
             self.set_name(name)
         apply_style_classes(self, ("widget-bump-view", "ui-bump", f"edge-{edge}", *style_classes))
-        if edge in ("left", "right"):
-            self.set_size_request(int(depth_px), int(width_px))
-        else:
-            self.set_size_request(int(width_px), int(depth_px))
+        req_w = int(depth_px) if edge in ("left", "right") else int(width_px)
+        req_h = int(width_px) if edge in ("left", "right") else int(depth_px)
+        self._bump_req_w = max(2, req_w)
+        self._bump_req_h = max(2, req_h)
+        self.set_size_request(self._bump_req_w, self._bump_req_h)
         if style is not None:
             apply_element_style(self, style)
+
+    def do_get_preferred_width(self) -> tuple[int, int]:
+        return (self._bump_req_w, self._bump_req_w)
+
+    def do_get_preferred_height(self) -> tuple[int, int]:
+        return (self._bump_req_h, self._bump_req_h)
 
 
 class PreviewContainer(Box):

@@ -18,6 +18,7 @@ from .shell import EdgeWidgetModule, IslandModuleWindow
 
 
 class _CallbackEdgeModule(EdgeWidgetModule):
+    """Internal `EdgeWidgetModule` adapter that forwards lifecycle hooks to callables."""
     def __init__(
         self,
         *,

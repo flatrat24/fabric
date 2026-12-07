@@ -48,6 +48,27 @@
       default = tabDefaults.bumpDepth or null;
       description = "Optional idle bump depth override in pixels extending from the screen edge for the ${name} widget; null uses global bumpDepth.";
     };
+    bumpPosition = lib.mkOption {
+      type = lib.types.nullOr (lib.types.submodule {
+        options = {
+          anchor = lib.mkOption {
+            type = lib.types.str;
+            default = tabDefaults.anchor;
+            description = "Anchor point on the screen edge (for example 'top left', 'top', 'bottom right', or 'left').";
+          };
+          direction = lib.mkOption {
+            type = lib.types.enum [ "left" "right" "up" "down" ];
+            description = "Direction away from the anchor point ('left' or 'right' for top/bottom edges; 'up' or 'down' for left/right edges).";
+          };
+          percent = lib.mkOption {
+            type = lib.types.numbers.between 0 100;
+            description = "Percentage of monitor width (left/right) or height (up/down) from anchor to the center of the widget bump.";
+          };
+        };
+      });
+      default = tabDefaults.bumpPosition or null;
+      description = "Optional calculated bump position placing the bump center a percentage of screen width/height from an anchor point.";
+    };
     hoverPadding = lib.mkOption {
       type = lib.types.nullOr lib.types.ints.unsigned;
       default = null;
@@ -92,6 +113,16 @@
       type = lib.types.nullOr lib.types.ints.unsigned;
       default = null;
       description = "Optional screen-edge clearance margin in pixels when ${name} expands toward a display edge; null uses global edgeMargin.";
+    };
+    floating = lib.mkOption {
+      type = lib.types.nullOr lib.types.bool;
+      default = null;
+      description = "Float preview/expanded ${name} shells near the screen edge while keeping the bump attached; null uses global floating.";
+    };
+    floatingGap = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.unsigned;
+      default = null;
+      description = "Optional gap in pixels between the screen edge and floating ${name} states; null uses global floatingGap.";
     };
   } // extraOptions;
 in {
@@ -301,6 +332,18 @@ in {
     type = lib.types.ints.unsigned;
     default = defaults.edgeMargin;
     description = "Minimum screen-edge clearance margin in pixels enforced when centered-bump widgets expand toward a display edge.";
+  };
+
+  floating = lib.mkOption {
+    type = lib.types.bool;
+    default = defaults.floating;
+    description = "Float preview, popup, and expanded shells near the screen edge while keeping idle bumps attached.";
+  };
+
+  floatingGap = lib.mkOption {
+    type = lib.types.ints.unsigned;
+    default = defaults.floatingGap;
+    description = "Gap in pixels between the screen edge and floating preview, popup, or expanded shells.";
   };
 
   opacity = lib.mkOption {

@@ -170,7 +170,7 @@ progressbar.osd-bar.muted progress {
   padding: @button_padding_y@px @button_padding_x@px;
   font-size: 11px;
   font-weight: 600;
-  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, color @transition_ms@ms ease;
+  transition: background-color @transition_ms@ms ease, color @transition_ms@ms ease;
 }
 
 .action-btn label {
@@ -186,8 +186,7 @@ progressbar.osd-bar.muted progress {
 
 .action-btn:hover {
   background-image: none;
-  background-color: #@grey01@;
-  border-color: #@base05@;
+  background-color: rgba(@grey02_rgb@, 0.42);
 }
 
 .action-btn:disabled {
@@ -195,7 +194,7 @@ progressbar.osd-bar.muted progress {
 }
 
 .action-btn.danger:hover {
-  border-color: #@base05@;
+  background-color: rgba(@grey02_rgb@, 0.42);
   color: #@base01@;
 }
 
@@ -254,8 +253,7 @@ progressbar.osd-bar.muted progress {
 
 .art-btn.clickable:hover #music-art-box,
 .art-btn.clickable:hover .audio-art-box {
-  background-color: #@grey01@;
-  border-color: #@base05@;
+  background-color: rgba(@grey02_rgb@, 0.42);
 }
 
 #music-art-placeholder {
@@ -272,9 +270,12 @@ progressbar.osd-bar.muted progress {
   border-color: #@base02@;
 }
 
-.mpris-source-btn.selected,
-.mpris-source-btn:hover {
+.mpris-source-btn.selected {
   border-color: #@base05@;
+}
+
+.mpris-source-btn:hover {
+  background-color: rgba(@grey02_rgb@, 0.42);
 }
 
 scale.card-slider,
@@ -400,13 +401,13 @@ scale.audio-vol.muted slider {
   background-image: none;
   background-color: transparent;
   border: none;
-  border-radius: 0;
-  padding: 0px;
+  border-radius: 4px;
+  padding: 1px 2px;
   margin: 0px;
   min-width: 16px;
   min-height: 14px;
   color: #@fg00@;
-  transition: color @transition_ms@ms ease;
+  transition: background-color @transition_ms@ms ease, color @transition_ms@ms ease;
 }
 
 .ui-icon-btn label,
@@ -429,9 +430,9 @@ scale.audio-vol.muted slider {
 .audio-mute-btn:hover label,
 .audio-mute-btn.muted:hover,
 .audio-mute-btn.muted:hover label {
-  background-color: transparent;
+  background-color: rgba(@grey02_rgb@, 0.42);
   border: none;
-  color: #@base05@;
+  color: #@fg00@;
 }
 
 /* Clean borderless scrollable containers (horizontal dividers separate sections) */
@@ -519,7 +520,7 @@ scale.audio-vol.muted slider {
   border-left: @border_width@px solid #@base04@;
   border-radius: @card_radius@px;
   padding: 5px @card_padding@px;
-  transition: border-color @transition_ms@ms ease;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease;
 }
 
 .notif-card.urgency-critical {
@@ -531,7 +532,7 @@ scale.audio-vol.muted slider {
 }
 
 .notif-card:hover {
-  border-color: #@base05@;
+  background-color: rgba(@grey02_rgb@, 0.35);
 }
 
 .notif-meta {
@@ -642,7 +643,7 @@ window.fabric-widget-window {
   background-color: #@bg02@;
   border: @border_width@px solid #@grey00@;
   padding: 2px;
-  transition: border-color @transition_ms@ms ease;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease;
 }
 
 .col-group.multi.focused {
@@ -656,7 +657,7 @@ window.fabric-widget-window {
 .col-group.multi:hover,
 .col-group.multi.focused:hover,
 .col-group.multi.urgent:hover {
-  border-color: #@base05@;
+  background-color: rgba(@grey02_rgb@, 0.35);
 }
 
 .col-floating-sep {
@@ -684,8 +685,7 @@ window.fabric-widget-window {
 }
 
 .win-btn:hover {
-  background-color: #@grey01@;
-  border-color: #@base05@;
+  background-color: rgba(@grey02_rgb@, 0.42);
 }
 
 .win-hover-preview {
@@ -807,8 +807,7 @@ window.fabric-widget-window {
 
 .ws-btn.hovered,
 .ws-btn:hover {
-  background-color: #@grey01@;
-  border-color: #@base05@;
+  background-color: rgba(@grey02_rgb@, 0.42);
 }
 
 .ws-flyout-bar {
@@ -892,15 +891,18 @@ window.fabric-widget-window {
 }
 
 .svc-btn.selected,
+.svc-btn.good.selected,
+.svc-btn.bad.selected,
+.svc-btn.neutral.selected {
+  background-color: rgba(@grey02_rgb@, 0.35);
+  border-color: #@base05@;
+}
+
 .svc-btn:hover,
 .svc-btn.good:hover,
-.svc-btn.good.selected,
 .svc-btn.bad:hover,
-.svc-btn.bad.selected,
-.svc-btn.neutral:hover,
-.svc-btn.neutral.selected {
-  background-color: #@grey01@;
-  border-color: #@base05@;
+.svc-btn.neutral:hover {
+  background-color: rgba(@grey02_rgb@, 0.42);
 }
 
 .svc-card {
@@ -1001,10 +1003,13 @@ window.fabric-widget-window {
   color: #@base02@;
 }
 
-.cal-day-btn.selected,
-.cal-day-btn:hover {
-  background-color: #@grey01@;
+.cal-day-btn.selected {
+  background-color: rgba(@grey02_rgb@, 0.35);
   border-color: #@base05@;
+}
+
+.cal-day-btn:hover {
+  background-color: rgba(@grey02_rgb@, 0.42);
 }
 
 .cal-legend-lbl {
@@ -1018,7 +1023,7 @@ window.fabric-widget-window {
   border: @border_width@px solid #@grey00@;
   border-radius: @card_radius@px;
   padding: 5px @card_padding@px;
-  transition: border-color @transition_ms@ms ease, padding @transition_ms@ms ease;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, padding @transition_ms@ms ease;
 }
 
 .cal-event-btn {
@@ -1027,7 +1032,7 @@ window.fabric-widget-window {
 
 .cal-event-btn:hover,
 .cal-event-card:hover {
-  border-color: #@base05@;
+  background-color: rgba(@grey02_rgb@, 0.35);
 }
 
 .cal-event-card.cal-event-btn.focused,
