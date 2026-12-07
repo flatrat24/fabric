@@ -5,6 +5,8 @@ weight = 1
 sort_by = "weight"
 +++
 
+> **AI-Generated Codebase:** This entire codebase (source code, Nix modules, tests, and documentation) is AI generated.
+
 Use this section to install, set up, and control Fabric Island.
 
 - [Showcase](/users/showcase/): All seven widgets and popup modes.

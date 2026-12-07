@@ -2,11 +2,12 @@
 
 {% block content %}
     <div class="mb-12 pb-4 border-b border-gray-500/15">
-        <h1 class="flex items-center gap-3">
+        <h1 class="flex flex-wrap items-center gap-3">
             {{ page.title }}
             {% if page.extra.badge %}
                 <span class="text-sm font-normal px-2 py-0.5 border border-gray-500/30 rounded">{{ page.extra.badge }}</span>
             {% endif %}
+            <span class="fabric-page-ai-tag" title="This entire codebase is AI generated">100% AI-Generated Codebase</span>
         </h1>
         <p class="text-gray-500">{{ page.description }}</p>
     </div>

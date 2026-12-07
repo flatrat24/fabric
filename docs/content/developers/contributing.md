@@ -6,6 +6,8 @@ weight = 7
 
 Contributions use the GNU General Public License v3.0 or later (`GPL-3.0-or-later`).
 
+> **AI-Generated Codebase:** This entire codebase (source code, Nix modules, tests, and documentation) is AI generated.
+
 ## Development Shell
 
 Enter the Nix development shell to set up GTK3, `gtk-layer-shell`, Python 3.12, and `zola`:

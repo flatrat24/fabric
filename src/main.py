@@ -655,12 +655,13 @@ def build_parser() -> argparse.ArgumentParser:
     """Build and return the argument parser for `fabricctl`."""
     parser = argparse.ArgumentParser(
         prog="fabricctl",
-        description="Fabric Dynamic Island & edge widget daemon and CLI controller",
+        description="Fabric Dynamic Island & edge widget daemon and CLI controller [entirely AI-generated codebase]",
+        epilog="Notice: This entire codebase is AI generated.",
     )
     parser.add_argument(
         "--version",
         action="version",
-        version=f"%(prog)s {__version__}",
+        version=f"%(prog)s {__version__} (entirely AI-generated codebase)",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")

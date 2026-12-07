@@ -81,3 +81,47 @@ Expand `audio-visual` to access system sliders and three collapsible sections:
   <img class="showcase-img-light" src="/images/showcase/services-calendar.png" alt="Services cards and Calendar grid" />
   <img class="showcase-img-dark" src="/images/showcase/dark/services-calendar.png" alt="Services cards and Calendar grid" />
 </div>
+
+## Live System in Action
+
+These full-desktop captures show Fabric Island running on a live Niri session with tiled browser, Neovim, and terminal windows.
+
+### Columns Hover Preview
+
+Hovering a tile in `columns` reveals a live `zwlr_screencopy_manager_v1` thumbnail for the target window.
+
+<div class="showcase-theme-frame">
+  <img src="/images/showcase/live/columns-hover-preview.png" alt="Live Niri desktop showing Columns hover preview with LibreWolf thumbnail" />
+</div>
+
+### Center Notification Popup
+
+Incoming desktop notifications appear as floating cards at the top-center island without covering the workspace.
+
+<div class="showcase-theme-frame">
+  <img src="/images/showcase/live/center-notification-popup.png" alt="Live Niri desktop showing Center Island notification popup" />
+</div>
+
+### Notifications & Calendar Previews
+
+Multiple edge widgets stay independent and can preview simultaneously—here showing `notifications` on the left and `calendar` on the right.
+
+<div class="showcase-theme-frame">
+  <img src="/images/showcase/live/notifications-and-calendar.png" alt="Live Niri desktop showing Notifications and Calendar previews open simultaneously" />
+</div>
+
+### Services Expanded Panel
+
+Expanding `services` reveals status pills and detail cards for Wi-Fi, Bluetooth, WireGuard, and remote hosts.
+
+<div class="showcase-theme-frame">
+  <img src="/images/showcase/live/services-bluetooth-expanded.png" alt="Live Niri desktop showing Services expanded Bluetooth panel" />
+</div>
+
+### Volume OSD Alongside Open Panel
+
+Hardware volume changes trigger the Center Island progress bar concurrently while an edge widget panel stays open.
+
+<div class="showcase-theme-frame">
+  <img src="/images/showcase/live/volume-osd-and-services.png" alt="Live Niri desktop showing Center Volume OSD alongside Services panel" />
+</div>

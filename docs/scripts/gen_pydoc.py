@@ -145,16 +145,27 @@ class FabricHTMLDoc(pydoc.HTMLDoc):
     font-size: 0.9rem;
   }
   .fabric-pydoc-bar a { text-decoration: none; font-weight: 600; }
+  .fabric-pydoc-ai-tag {
+    margin-left: auto;
+    padding: 0.2rem 0.6rem;
+    border-radius: 8px;
+    border: 2px solid #bb8ecf;
+    color: #bb8ecf;
+    font-weight: 700;
+    font-size: 0.8rem;
+  }
   @media (prefers-color-scheme: light) {
     body { background: #faf4ed; color: #575279; }
     a { color: #408ff4; }
     .fabric-pydoc-bar { background: #fffaf3; border-color: #dfdad9; }
+    .fabric-pydoc-ai-tag { border-color: #6352bf; color: #6352bf; }
   }
 </style>
 <div class="fabric-pydoc-bar">
   <a href="/">&larr; Docs Home</a>
   <a href="/developers/api/">API Index</a>
   <a href="/pydoc/index.html">pydoc Index</a>
+  <span class="fabric-pydoc-ai-tag">100% AI-Generated Codebase</span>
 </div>
 """
         return base.replace("<body", "<body", 1).replace("<body>", f"<body>{style_and_nav}", 1)
@@ -402,6 +413,8 @@ def generate_docs(root: Path, docs_dir: Path) -> None:
         "+++",
         "",
         "This section reflects the current Python source code under `src/`. Each page reads docstrings, class hierarchies, and signatures through `pydoc`.",
+        "",
+        "> **AI-Generated Codebase:** This entire codebase (source code, Nix modules, tests, and documentation) is AI generated.",
         "",
         "- [Open standalone `pydoc` HTML index](/pydoc/index.html)",
         "",

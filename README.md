@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **100% AI-GENERATED CODEBASE** — This entire codebase (Python source, UI widgets, Nix modules, tests, and documentation) is AI generated.
+
 <div align="center">
 
 <img src="docs/static/images/fabric-logo.svg" alt="Fabric Island logo" width="84" height="84" />
@@ -5,6 +8,11 @@
 <h1>Fabric Island</h1>
 
 <p>Modular Wayland desktop shell built on GTK3, Cairo, and <code>gtk-layer-shell</code> for Niri.</p>
+
+<p>
+  <kbd><strong>100% AI-GENERATED CODEBASE</strong></kbd> &bull;
+  <kbd>GPL-3.0-or-later</kbd>
+</p>
 
 <p>
   <a href="#showcase">Showcase</a> •
@@ -55,6 +63,18 @@ See the [Installation Guide](docs/content/users/installation.md) for NixOS, Home
 ![Columns hover preview and Workspaces flyout](docs/static/images/showcase/columns-workspaces.png)
 
 ![Services cards and Calendar grid](docs/static/images/showcase/services-calendar.png)
+
+### Real System in Action (Niri + Wayland)
+
+![Notifications and Calendar previews open simultaneously on live Niri desktop](docs/static/images/showcase/live/notifications-and-calendar.png)
+
+| Columns Live Hover Preview | Center Notification Popup |
+| --- | --- |
+| ![Columns hover preview with live LibreWolf thumbnail](docs/static/images/showcase/live/columns-hover-preview.png) | ![Center Island notification popup on live desktop](docs/static/images/showcase/live/center-notification-popup.png) |
+
+| Services Expanded Panel | Volume OSD & Open Panel |
+| --- | --- |
+| ![Services Bluetooth expanded panel on live desktop](docs/static/images/showcase/live/services-bluetooth-expanded.png) | ![Center Volume OSD alongside Services panel](docs/static/images/showcase/live/volume-osd-and-services.png) |
 
 ## Documentation
 

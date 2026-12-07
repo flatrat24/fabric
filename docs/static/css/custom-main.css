@@ -300,6 +300,87 @@ td,
     box-shadow: none !important;
 }
 
+.hero-ai-tag,
+[data-theme="goyo-dark"] .hero-ai-tag,
+[data-theme="goyo-light"] .hero-ai-tag {
+    background: var(--fi-bg01) !important;
+    color: var(--fi-base05) !important;
+    border: 3px solid var(--fi-base05) !important;
+    border-radius: 8px !important;
+    font-weight: 700 !important;
+    box-shadow: none !important;
+}
+
+.landing-ai-banner,
+[data-theme="goyo-dark"] .landing-ai-banner,
+[data-theme="goyo-light"] .landing-ai-banner {
+    width: 100% !important;
+    max-width: none !important;
+    background: var(--fi-bg01) !important;
+    color: var(--fi-fg02) !important;
+    border-top: 3px solid var(--fi-base05) !important;
+    border-bottom: 3px solid var(--fi-base05) !important;
+    padding: 0.75rem 1.5rem !important;
+    margin: 0 !important;
+    box-sizing: border-box;
+}
+
+.landing-ai-banner-inner {
+    max-width: 72rem;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    text-align: center;
+}
+
+.landing-ai-banner-pill {
+    display: inline-flex;
+    align-items: center;
+    background: var(--fi-base05) !important;
+    color: var(--fi-bg01) !important;
+    border-radius: 6px;
+    padding: 0.2rem 0.65rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+}
+
+.landing-ai-banner-text {
+    color: var(--fi-fg02) !important;
+    font-size: 0.92rem;
+    font-weight: 600;
+    line-height: 1.45;
+}
+
+.fabric-ai-badge,
+.fabric-page-ai-tag {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+    background: var(--fi-bg01);
+    color: var(--fi-base05);
+    border: 2.5px solid var(--fi-base05);
+    border-radius: 8px;
+    padding: 0.18rem 0.55rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: 0.01em;
+    flex-shrink: 0;
+}
+
+@media (max-width: 480px) {
+    .fabric-ai-badge {
+        font-size: 0.65rem;
+        padding: 0.14rem 0.4rem;
+    }
+}
+
 /* Widget-style buttons: crisp 3px borders, smooth scale + subtle gray fade on hover (never changing border color) */
 .hero-cta-primary,
 .hero-cta-secondary,

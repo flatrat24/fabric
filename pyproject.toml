@@ -1,7 +1,8 @@
 [project]
 name = "fabric-island"
 version = "1.0.1"
-description = "Modular edge-attached Dynamic Island and desktop widgets built on Fabric"
+description = "Modular edge-attached Dynamic Island and desktop widgets built on Fabric (100% AI-generated codebase)"
+keywords = ["ai-generated", "fabric", "wayland", "niri", "gtk3"]
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.12"

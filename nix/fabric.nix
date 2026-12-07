@@ -349,7 +349,7 @@ in {
     '';
 
     meta = {
-      description = "Modular edge-attached Dynamic Island and desktop widgets built on Fabric";
+      description = "Modular edge-attached Dynamic Island and desktop widgets built on Fabric (100% AI-generated codebase)";
       homepage = "https://codeberg.org/flatrat24/fabric";
       license = lib.licenses.gpl3Plus;
       mainProgram = "fabricctl";

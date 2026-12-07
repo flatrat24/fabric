@@ -251,6 +251,10 @@ class CalendarUiTests(unittest.TestCase):
                 )
                 self.assertTrue(mod.expanded_view.weekday_grid.get_visible())
                 self.assertGreater(mod.expanded_view.weekday_grid.get_preferred_height()[1], 0)
+                self.assertEqual(mod.expanded_view.weeks_grid.get_halign(), Gtk.Align.START)
+                self.assertEqual(mod.expanded_view.weeks_grid.get_valign(), Gtk.Align.START)
+                day_btn = mod.expanded_view._day_buttons[today]
+                self.assertEqual(day_btn.get_preferred_width()[1], day_btn.get_preferred_height()[1])
 
                 # Clicking tomorrow filters right-hand event list to tomorrow only
                 mod.expanded_view._day_buttons[tomorrow].clicked()

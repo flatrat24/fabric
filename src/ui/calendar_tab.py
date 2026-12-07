@@ -102,6 +102,21 @@ class CalendarDayButton(UIButton):
             self._dot_rgbs = parsed
             self.queue_draw()
 
+    def do_get_preferred_width(self) -> tuple[int, int]:
+        mw, nw = UIButton.do_get_preferred_width(self)
+        mh, nh = UIButton.do_get_preferred_height(self)
+        return (max(mw, mh), max(nw, nh))
+
+    def do_get_preferred_height(self) -> tuple[int, int]:
+        mw, nw = UIButton.do_get_preferred_width(self)
+        mh, nh = UIButton.do_get_preferred_height(self)
+        return (max(mw, mh), max(nw, nh))
+
+    def do_get_preferred_height_for_width(self, width: int) -> tuple[int, int]:
+        mw, nw = UIButton.do_get_preferred_width(self)
+        mh, nh = UIButton.do_get_preferred_height(self)
+        return (max(mw, mh, width), max(nw, nh, width))
+
     def do_draw(self, cr: cairo.Context) -> bool:
         UIButton.do_draw(self, cr)
         if not self._dot_rgbs:
@@ -378,7 +393,7 @@ def _event_key(ev: CalendarEvent) -> tuple[str, datetime, str]:
 class CalendarExpandedView(Box):
     """Expanded calendar panel: smooth-scrolling Monday-start grid on left + upcoming events on right."""
 
-    ROW_HEIGHT_EST = 34
+    ROW_HEIGHT_EST = 40
     ROW_SPACING = 3
     COL_SPACING = 3
     VISIBLE_WEEKS = 4
@@ -472,6 +487,7 @@ class CalendarExpandedView(Box):
 
         self.weekday_grid = Gtk.Grid()
         self.weekday_grid.set_name("calendar-weekday-grid")
+        self.weekday_grid.set_halign(Gtk.Align.START)
         self.weekday_grid.set_column_homogeneous(True)
         self.weekday_grid.set_column_spacing(self.COL_SPACING)
         for idx, wd in enumerate(WEEKDAY_LABELS):
@@ -489,6 +505,8 @@ class CalendarExpandedView(Box):
 
         self.weeks_grid = Gtk.Grid()
         self.weeks_grid.set_name("calendar-weeks-grid")
+        self.weeks_grid.set_halign(Gtk.Align.START)
+        self.weeks_grid.set_valign(Gtk.Align.START)
         self.weeks_grid.set_column_homogeneous(True)
         self.weeks_grid.set_row_homogeneous(True)
         self.weeks_grid.set_column_spacing(self.COL_SPACING)
@@ -636,8 +654,11 @@ class CalendarExpandedView(Box):
         self._sync_grid_viewport_height()
         target_y = max(0.0, self._default_top_row_idx * self._row_stride())
         upper = max(0.0, vadj.get_upper() - vadj.get_page_size())
-        vadj.set_value(min(target_y, upper) if upper > 0.0 else target_y)
-        self._needs_default_scroll = False
+        if upper > 0.0:
+            vadj.set_value(min(target_y, upper))
+            self._needs_default_scroll = False
+        else:
+            vadj.set_value(target_y)
         self._update_visible_week_metadata()
 
     def scroll_to_date(self, target: date) -> None:

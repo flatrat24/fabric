@@ -1,5 +1,6 @@
+# Notice: This entire codebase is AI generated.
 {
-  description = "Modular edge-attached Dynamic Island and desktop widgets built on Fabric";
+  description = "Modular edge-attached Dynamic Island and desktop widgets built on Fabric (100% AI-generated codebase)";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
@@ -121,7 +122,7 @@
     apps.documentation = {
       type = "app";
       program = pkgs.lib.getExe documentationPkg;
-      meta.description = "Serve the Fabric Island documentation website on localhost";
+      meta.description = "Serve the Fabric Island documentation website on localhost (100% AI-generated codebase)";
     };
     checks = {
       default = fabricLib.mkFabric {};

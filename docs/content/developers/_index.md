@@ -5,6 +5,8 @@ weight = 2
 sort_by = "weight"
 +++
 
+> **AI-Generated Codebase:** This entire codebase (source code, Nix modules, tests, and documentation) is AI generated.
+
 Use this section to understand the codebase, add widgets, or update modules.
 
 - [Architecture](/developers/architecture/): Layers, state machines, z-order, and Cairo shell.

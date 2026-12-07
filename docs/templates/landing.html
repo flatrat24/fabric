@@ -3,13 +3,20 @@
 {# Define macros for each section #}
 {% component render_hero(section) %}
     {% if section.extra.hero %}
-        <div class="relative min-h-[calc(100vh-theme(spacing.16))] flex items-center justify-center text-center overflow-hidden">
+        <div class="relative min-h-[calc(100vh-7.5rem)] flex items-center justify-center text-center overflow-hidden">
             <div class="relative z-10 p-8 max-w-6xl mx-auto">
-                {% if section.extra.hero.badge %}
-                <div class="mb-8">
-                    <span class="inline-block px-6 py-2 rounded-full text-sm font-medium hero-badge mb-6">
+                {% if section.extra.hero.badge or section.extra.hero.ai_tag %}
+                <div class="mb-8 flex flex-wrap items-center justify-center gap-3">
+                    {% if section.extra.hero.badge %}
+                    <span class="inline-block px-6 py-2 rounded-full text-sm font-medium hero-badge">
                         {{ section.extra.hero.badge }}
                     </span>
+                    {% endif %}
+                    {% if section.extra.hero.ai_tag %}
+                    <span class="inline-block px-6 py-2 rounded-full text-sm font-medium hero-ai-tag" title="This entire codebase is AI generated">
+                        {{ section.extra.hero.ai_tag }}
+                    </span>
+                    {% endif %}
                 </div>
                 {% endif %}
                 {% if section.extra.hero.title %}
@@ -87,37 +94,37 @@
     {% endif %}
 {% endcomponent %}
 
-{% component render_showcase(section) %}
-    {# Showcase Section - Responsive Theme-Aware Gallery Cards #}
-    {% if section.extra.showcase_section %}
+{% component render_gallery_section(gallery) %}
+    {% if gallery %}
         <div class="py-20 md:py-40 relative">
             <div class="container mx-auto px-6 relative z-10 max-w-6xl">
                 <div class="text-center mb-12">
                     <h2 class="text-5xl font-black mb-4">
                         <span class="hero-title">
-                            {{ section.extra.showcase_section.title }}
+                            {{ gallery.title }}
                         </span>
                     </h2>
-                    {% if section.extra.showcase_section.subtitle %}
+                    {% if gallery.subtitle %}
                         <p class="text-xl hero-description max-w-2xl mx-auto">
-                            {{ section.extra.showcase_section.subtitle }}
+                            {{ gallery.subtitle }}
                         </p>
                     {% endif %}
                 </div>
-                {% if section.extra.showcase_section.tabs %}
+                {% if gallery.tabs %}
                 <div class="showcase-gallery grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    {% for item in section.extra.showcase_section.tabs %}
+                    {% for item in gallery.tabs %}
                     <article class="showcase-card {% if item.wide %}lg:col-span-2{% endif %}">
                         <div class="showcase-card-media">
-                            {% if item.image %}
+                            {% if item.image and item.dark_image %}
                             <img src="{{ item.image | safe }}"
                                  alt="{{ item.title }}"
                                  class="showcase-img-light" />
-                            {% endif %}
-                            {% if item.dark_image %}
                             <img src="{{ item.dark_image | safe }}"
                                  alt="{{ item.title }}"
                                  class="showcase-img-dark" />
+                            {% elif item.image %}
+                            <img src="{{ item.image | safe }}"
+                                 alt="{{ item.title }}" />
                             {% endif %}
                         </div>
                         <div class="showcase-card-footer">
@@ -132,6 +139,20 @@
                 {% endif %}
             </div>
         </div>
+    {% endif %}
+{% endcomponent %}
+
+{% component render_showcase(section) %}
+    {# Showcase Section - Responsive Theme-Aware Gallery Cards #}
+    {% if section.extra.showcase_section %}
+        {{< render_gallery_section gallery={section.extra.showcase_section} />}}
+    {% endif %}
+{% endcomponent %}
+
+{% component render_live_showcase(section) %}
+    {# Live System in Action - Real Desktop Screenshots #}
+    {% if section.extra.live_showcase_section %}
+        {{< render_gallery_section gallery={section.extra.live_showcase_section} />}}
     {% endif %}
 {% endcomponent %}
 
@@ -162,7 +183,16 @@
 {% endcomponent %}
 
 {% block content %}
-    {% set default_order = ["hero", "easy_command", "showcase", "final_cta"] %}
+    {% if section.extra.hero and section.extra.hero.ai_notice %}
+    <aside class="landing-ai-banner w-full" role="note" aria-label="AI-generated codebase notice">
+        <div class="landing-ai-banner-inner">
+            <span class="landing-ai-banner-pill">100% AI-GENERATED CODEBASE</span>
+            <span class="landing-ai-banner-text">{{ section.extra.hero.ai_notice }}</span>
+        </div>
+    </aside>
+    {% endif %}
+
+    {% set default_order = ["hero", "easy_command", "showcase", "live_showcase", "final_cta"] %}
     {% set section_order = section.extra.section_order | default(value=default_order) %}
 
     {% for section_name in section_order %}
@@ -172,6 +202,8 @@
             {{< render_easy_command section={section} />}}
         {% elif section_name == "showcase" %}
             {{< render_showcase section={section} />}}
+        {% elif section_name == "live_showcase" %}
+            {{< render_live_showcase section={section} />}}
         {% elif section_name == "final_cta" %}
             {{< render_final_cta section={section} />}}
         {% endif %}

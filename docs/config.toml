@@ -1,6 +1,6 @@
 base_url = "http://127.0.0.1:1111"
 title = "Fabric Island"
-description = "Modular edge-attached Dynamic Island and desktop widgets for Wayland and Niri."
+description = "Modular edge-attached Dynamic Island and desktop widgets for Wayland and Niri (100% AI-generated codebase)."
 theme = "goyo"
 
 build_search_index = true
@@ -48,7 +48,7 @@ errata_badge_dark = "badge-soft badge-accent"
 errata_badge_light = "badge-soft badge-accent"
 issue_and_typo_badge_light = "alert-soft alert-accent"
 issue_and_typo_badge_dark = "alert-accent"
-footer_html = "<span>Fabric Island v1.0.1 • GPL-3.0-or-later • Built with <a href='https://www.getzola.org' class='font-medium'>Zola</a> and <a href='https://github.com/hahwul/goyo' class='font-medium'>Goyo</a></span>"
+footer_html = "<span><strong>100% AI-Generated Codebase</strong> • Fabric Island v1.0.1 • GPL-3.0-or-later • Built with <a href='https://www.getzola.org' class='font-medium'>Zola</a> and <a href='https://github.com/hahwul/goyo' class='font-medium'>Goyo</a></span>"
 default_thumbnail = "images/showcase/center-states.png"
 gtag = ""
 
