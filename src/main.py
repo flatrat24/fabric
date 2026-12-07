@@ -17,6 +17,7 @@ from gi.repository import Gio, GLib
 from fabric import Application
 
 from . import __version__
+from .completions import SUPPORTED_SHELLS, generate_completion
 from .config import load_config
 from .services.niri import NiriIntegration, NiriState
 from .services.screencopy import WindowPreviewService
@@ -651,6 +652,7 @@ def _run_daemon(config_path: str | None, css_path: str | None, start_visible: bo
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build and return the argument parser for `fabricctl`."""
     parser = argparse.ArgumentParser(
         prog="fabricctl",
         description="Fabric Dynamic Island & edge widget daemon and CLI controller",
@@ -736,6 +738,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Media control action",
     )
 
+    comp_p = subparsers.add_parser(
+        "completions",
+        help="Print shell completion script for bash, zsh, fish, or nushell",
+    )
+    comp_p.add_argument(
+        "shell",
+        choices=list(SUPPORTED_SHELLS),
+        help="Target shell",
+    )
+
     return parser
 
 
@@ -775,12 +787,17 @@ def _dispatch_widget_cli(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the `fabricctl` CLI entry point and return an exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
     command = args.command
 
     if command == "run":
         return _run_daemon(args.config, args.css, args.start_visible)
+
+    if command == "completions":
+        print(generate_completion(args.shell), end="")
+        return 0
 
     if command == "tab":
         raw_args = list(args.args)

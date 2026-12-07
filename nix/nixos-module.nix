@@ -49,6 +49,14 @@ in {
       builtPackage
     ];
 
+    # Automatically expose bash, zsh, fish, and nushell completion files in /run/current-system/sw/share.
+    environment.pathsToLink = [
+      "/share/bash-completion"
+      "/share/zsh"
+      "/share/fish"
+      "/share/nushell"
+    ];
+
     systemd.user.services.fabric = lib.mkIf cfg.systemdEnable {
       description = "Fabric Dynamic Island & edge widgets";
       after = [ "graphical-session.target" "pipewire-pulse.service" "pulseaudio.service" ];
