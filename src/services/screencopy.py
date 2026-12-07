@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import array
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import mmap
 import os
@@ -258,20 +258,20 @@ class _WaylandScreencopyClient:
             self.close()
             return False
 
-    def capture_output_region(
+    def _capture_frame(
         self,
         output_name: str,
-        x: int,
-        y: int,
-        width: int,
-        height: int,
+        send_capture_request: Callable[[int, int], None],
+        *,
+        allow_default_fallback: bool = True,
     ) -> tuple[bytes, int, int, int, int, int] | None:
-        if width <= 0 or height <= 0:
-            return None
         if not self.ensure_connected():
             return None
         assert self._shm_id is not None and self._screencopy_id is not None
-        wl_out = self._outputs_by_name.get(output_name) or self._default_output_id
+        wl_out = self._outputs_by_name.get(output_name)
+        if wl_out is None:
+            if allow_default_fallback or not self._outputs_by_name:
+                wl_out = self._default_output_id
         if wl_out is None:
             return None
 
@@ -281,12 +281,7 @@ class _WaylandScreencopyClient:
         shm_fd: int | None = None
 
         try:
-            # zwlr_screencopy_manager_v1::capture_output_region (op=1)
-            self._send(
-                self._screencopy_id,
-                1,
-                struct.pack("=IiIiiii", frame_id, 0, wl_out, int(x), int(y), int(width), int(height)),
-            )
+            send_capture_request(frame_id, wl_out)
 
             buf_spec: tuple[int, int, int, int] | None = None
             flags = 0
@@ -361,6 +356,37 @@ class _WaylandScreencopyClient:
                 except OSError:
                     pass
 
+    def capture_output(self, output_name: str) -> tuple[bytes, int, int, int, int, int] | None:
+        return self._capture_frame(
+            output_name,
+            lambda frame_id, wl_out: self._send(
+                self._screencopy_id,  # type: ignore[arg-type]
+                0,  # zwlr_screencopy_manager_v1::capture_output
+                struct.pack("=IiI", frame_id, 0, wl_out),
+            ),
+            allow_default_fallback=False,
+        )
+
+    def capture_output_region(
+        self,
+        output_name: str,
+        x: int,
+        y: int,
+        width: int,
+        height: int,
+    ) -> tuple[bytes, int, int, int, int, int] | None:
+        if width <= 0 or height <= 0:
+            return None
+        return self._capture_frame(
+            output_name,
+            lambda frame_id, wl_out: self._send(
+                self._screencopy_id,  # type: ignore[arg-type]
+                1,  # zwlr_screencopy_manager_v1::capture_output_region
+                struct.pack("=IiIiiii", frame_id, 0, wl_out, int(x), int(y), int(width), int(height)),
+            ),
+            allow_default_fallback=True,
+        )
+
     def close(self) -> None:
         if self._sock is not None:
             try:
@@ -385,8 +411,16 @@ class CachedWindowPreview:
     region: tuple[str, int, int, int, int]
 
 
+@dataclass
+class CachedOutputPreview:
+    """Cached live capture thumbnail for a display output."""
+
+    pixbuf: GdkPixbuf.Pixbuf
+    captured_at_s: float
+
+
 class WindowPreviewService:
-    """Async live `zwlr_screencopy` capture & thumbnail cache for Niri windows."""
+    """Async live `zwlr_screencopy` capture & thumbnail cache for Niri windows and display outputs."""
 
     def __init__(
         self,
@@ -410,14 +444,19 @@ class WindowPreviewService:
         self._pending: dict[int, tuple[str, int, int, int, int]] = {}
         self._priority_win_id: int | None = None
         self._cache: dict[int, CachedWindowPreview] = {}
+        self._pending_outputs: dict[str, None] = {}
+        self._output_cache: dict[str, CachedOutputPreview] = {}
+        self._live_outputs: tuple[str, ...] = ()
         self._latest_state: NiriState | None = niri.state if niri is not None else None
         self._hovered_win_id: int | None = None
         self._subscribers: list[Callable[[int], None]] = []
+        self._output_subscribers: list[Callable[[str], None]] = []
 
         self._client = _WaylandScreencopyClient()
         self._stop = False
         self._worker: threading.Thread | None = None
         self._live_timer_id: int | None = None
+        self._output_live_timer_id: int | None = None
         self._settle_timer_id: int | None = None
         self._cache_timer_id: int | None = None
 
@@ -438,7 +477,7 @@ class WindowPreviewService:
             self.on_niri_state(self._latest_state)
 
     def shutdown(self) -> None:
-        for attr in ("_live_timer_id", "_settle_timer_id", "_cache_timer_id"):
+        for attr in ("_live_timer_id", "_output_live_timer_id", "_settle_timer_id", "_cache_timer_id"):
             tid = getattr(self, attr)
             if tid is not None:
                 try:
@@ -446,14 +485,17 @@ class WindowPreviewService:
                 except Exception:
                     pass
                 setattr(self, attr, None)
+        self._live_outputs = ()
         with self._lock:
             self._stop = True
             self._pending.clear()
+            self._pending_outputs.clear()
             self._cond.notify_all()
         if self._worker is not None and self._worker.is_alive():
             self._worker.join(timeout=0.6)
         self._client.close()
         self._subscribers.clear()
+        self._output_subscribers.clear()
 
     def subscribe(self, callback: Callable[[int], None]) -> None:
         if callback not in self._subscribers:
@@ -462,6 +504,14 @@ class WindowPreviewService:
     def unsubscribe(self, callback: Callable[[int], None]) -> None:
         if callback in self._subscribers:
             self._subscribers.remove(callback)
+
+    def subscribe_output(self, callback: Callable[[str], None]) -> None:
+        if callback not in self._output_subscribers:
+            self._output_subscribers.append(callback)
+
+    def unsubscribe_output(self, callback: Callable[[str], None]) -> None:
+        if callback in self._output_subscribers:
+            self._output_subscribers.remove(callback)
 
     def get_preview(
         self, window_id: int, state: NiriState | None = None
@@ -472,6 +522,12 @@ class WindowPreviewService:
         with self._lock:
             entry = self._cache.get(window_id)
             return (entry.pixbuf if entry is not None else None, is_live)
+
+    def get_output_preview(self, output_name: str) -> GdkPixbuf.Pixbuf | None:
+        """Return latest cached `GdkPixbuf.Pixbuf` for a display output, if available."""
+        with self._lock:
+            entry = self._output_cache.get(output_name)
+            return entry.pixbuf if entry is not None else None
 
     def set_hovered_window(self, window_id: int | None) -> None:
         """Enable live screencopy updates while hovering a window button."""
@@ -485,8 +541,27 @@ class WindowPreviewService:
         self._enqueue_window(window_id, priority=True)
         self._live_timer_id = GLib.timeout_add(self._live_interval_ms, self._on_live_hover_tick)
 
+    def set_live_outputs(self, output_names: Sequence[str]) -> None:
+        """Enable or stop live screencopy updates for visible display cards."""
+        names = tuple(dict.fromkeys(str(n) for n in output_names if n))
+        if not names:
+            if self._output_live_timer_id is not None:
+                GLib.source_remove(self._output_live_timer_id)
+                self._output_live_timer_id = None
+            self._live_outputs = ()
+            with self._lock:
+                self._pending_outputs.clear()
+            return
+        changed = names != self._live_outputs
+        self._live_outputs = names
+        self.start()
+        if changed or self._output_live_timer_id is None:
+            self._enqueue_outputs(names)
+        if self._output_live_timer_id is None:
+            self._output_live_timer_id = GLib.timeout_add(self._live_interval_ms, self._on_live_output_tick)
+
     def on_niri_state(self, state: NiriState) -> None:
-        """Prune closed windows and queue debounced cache captures for visible windows."""
+        """Prune closed windows/outputs and queue debounced cache captures for visible windows."""
         with self._lock:
             self._latest_state = state
             for wid in list(self._cache.keys()):
@@ -495,6 +570,13 @@ class WindowPreviewService:
             for wid in list(self._pending.keys()):
                 if wid not in state.windows:
                     del self._pending[wid]
+            if state.outputs:
+                for out_name in list(self._output_cache.keys()):
+                    if out_name not in state.outputs:
+                        del self._output_cache[out_name]
+                for out_name in list(self._pending_outputs.keys()):
+                    if out_name not in state.outputs:
+                        del self._pending_outputs[out_name]
         if self._settle_timer_id is not None:
             GLib.source_remove(self._settle_timer_id)
         self._settle_timer_id = GLib.timeout_add(self._settle_delay_ms, self._on_settle_capture)
@@ -510,6 +592,13 @@ class WindowPreviewService:
             self._live_timer_id = None
             return False
         self._enqueue_window(wid, priority=True)
+        return True
+
+    def _on_live_output_tick(self) -> bool:
+        if not self._live_outputs:
+            self._output_live_timer_id = None
+            return False
+        self._enqueue_outputs(self._live_outputs)
         return True
 
     def _on_periodic_cache_tick(self) -> bool:
@@ -547,36 +636,70 @@ class WindowPreviewService:
                 self._priority_win_id = window_id
             self._cond.notify_all()
 
+    def _enqueue_outputs(self, output_names: Sequence[str]) -> None:
+        with self._lock:
+            for name in output_names:
+                if name:
+                    self._pending_outputs[name] = None
+            if self._pending_outputs:
+                self._cond.notify_all()
+
+    def _capture_and_scale(
+        self,
+        captured: tuple[bytes, int, int, int, int, int] | None,
+    ) -> GdkPixbuf.Pixbuf | None:
+        if captured is None:
+            return None
+        raw_bytes, fmt, bw, bh, stride, flags = captured
+        return shm_bytes_to_scaled_pixbuf(
+            raw_bytes,
+            fmt,
+            bw,
+            bh,
+            stride,
+            flags,
+            max_width=self._thumb_max_w,
+            max_height=self._thumb_max_h,
+        )
+
     def _worker_loop(self) -> None:
         while True:
+            task_kind: str
+            win_task: tuple[int, tuple[str, int, int, int, int]] | None = None
+            out_task: str | None = None
             with self._lock:
-                while not self._stop and not self._pending:
+                while not self._stop and not self._pending and not self._pending_outputs:
                     self._cond.wait()
                 if self._stop:
                     return
                 wid = self._priority_win_id
                 if wid is not None and wid in self._pending:
                     self._priority_win_id = None
-                    reg = self._pending.pop(wid)
+                    task_kind = "window"
+                    win_task = (wid, self._pending.pop(wid))
+                elif self._pending_outputs:
+                    task_kind = "output"
+                    out_task = next(iter(self._pending_outputs))
+                    del self._pending_outputs[out_name_key := out_task]
                 else:
                     self._priority_win_id = None
-                    wid, reg = self._pending.popitem()
+                    task_kind = "window"
+                    win_task = self._pending.popitem()
 
-            out_name, rx, ry, rw, rh = reg
-            captured = self._client.capture_output_region(out_name, rx, ry, rw, rh)
-            if captured is None:
+            if task_kind == "output" and out_task is not None:
+                pixbuf = self._capture_and_scale(self._client.capture_output(out_task))
+                if pixbuf is None:
+                    continue
+                entry_out = CachedOutputPreview(pixbuf=pixbuf, captured_at_s=time.monotonic())
+                with self._lock:
+                    self._output_cache[out_task] = entry_out
+                GLib.idle_add(self._emit_output_updated_main, out_task)
                 continue
-            raw_bytes, fmt, bw, bh, stride, flags = captured
-            pixbuf = shm_bytes_to_scaled_pixbuf(
-                raw_bytes,
-                fmt,
-                bw,
-                bh,
-                stride,
-                flags,
-                max_width=self._thumb_max_w,
-                max_height=self._thumb_max_h,
-            )
+
+            assert win_task is not None
+            wid, reg = win_task
+            out_name, rx, ry, rw, rh = reg
+            pixbuf = self._capture_and_scale(self._client.capture_output_region(out_name, rx, ry, rw, rh))
             if pixbuf is None:
                 continue
 
@@ -595,6 +718,16 @@ class WindowPreviewService:
         for cb in list(self._subscribers):
             try:
                 cb(window_id)
+            except Exception:
+                pass
+        return False
+
+    def _emit_output_updated_main(self, output_name: str) -> bool:
+        if self._stop:
+            return False
+        for cb in list(self._output_subscribers):
+            try:
+                cb(output_name)
             except Exception:
                 pass
         return False

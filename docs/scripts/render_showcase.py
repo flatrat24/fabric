@@ -110,6 +110,17 @@ def _hex_rgba_tuple(h: str, alpha: float = 1.0) -> tuple[float, float, float, fl
     )
 
 
+def _hex_luma(h: str) -> int:
+    h = h.strip().lstrip("#")
+    return 299 * int(h[0:2], 16) + 587 * int(h[2:4], 16) + 114 * int(h[4:6], 16)
+
+
+def _slider_thumb_hex(palette: dict[str, str]) -> str:
+    bg00 = palette["bg00"].strip().lstrip("#")
+    fg00 = palette["fg00"].strip().lstrip("#")
+    return fg00 if _hex_luma(bg00) < _hex_luma(fg00) else bg00
+
+
 def _load_application_css(cfg: IslandConfig, palette: dict[str, str] | None = None) -> None:
     global _ACTIVE_PROVIDER, _ACTIVE_PALETTE
     p = palette or DEFAULT_PALETTE
@@ -124,6 +135,7 @@ def _load_application_css(cfg: IslandConfig, palette: dict[str, str] | None = No
         "@fg00@": p["fg00"],
         "@fg01@": p["fg01"],
         "@fg02@": p["fg02"],
+        "@slider_thumb@": _slider_thumb_hex(p),
         "@grey00@": p["grey00"],
         "@grey01@": p["grey01"],
         "@grey02@": p["grey02"],
@@ -177,7 +189,7 @@ def _load_application_css(cfg: IslandConfig, palette: dict[str, str] | None = No
         f".win-hover-preview, .svc-card, .ui-card {{ padding: {cfg.card_padding}px; }}\n"
         f".card-variant-media {{ padding: 0px; }}\n"
         f".audio-stream-card {{ padding: 6px {cfg.card_padding}px; }}\n"
-        f"#mpd-divider, #audio-divider, #section-divider, #visual-divider {{ min-height: {bw}px; }}\n"
+        f"#audio-divider, #section-divider, #visual-divider {{ min-height: {bw}px; }}\n"
         f"#calendar-pane-divider {{ min-width: {bw}px; }}\n"
     )
     screen = Gdk.Screen.get_default()

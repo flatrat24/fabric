@@ -244,6 +244,96 @@ class ScreencopyAndCacheTests(unittest.TestCase):
             svc.shutdown()
             niri.shutdown()
 
+    def test_display_card_live_render_updates_and_stops_when_collapsed(self):
+        _require_gtk(self)
+        from gi.repository import GLib
+        from src.config import EdgeTabConfig, IslandConfig
+        from src.services.display import DisplaySnapshot, OutputInfo
+        from src.services.niri import NiriIntegration
+        from src.ui.audio_visual_tab import AudioVisualModule, DISPLAY_PREVIEW_HEIGHT
+        from src.ui.shell import IslandModuleWindow
+
+        def _pump_until(cond, timeout_ms: int = 800) -> None:
+            loop = GLib.MainLoop()
+            done = {"timed_out": False}
+
+            def _check() -> bool:
+                if cond():
+                    loop.quit()
+                    return False
+                return True
+
+            def _timeout() -> bool:
+                done["timed_out"] = True
+                loop.quit()
+                return False
+
+            tid = GLib.timeout_add(10, _check)
+            gid = GLib.timeout_add(timeout_ms, _timeout)
+            loop.run()
+            GLib.source_remove(tid)
+            if not done["timed_out"]:
+                GLib.source_remove(gid)
+
+        niri = NiriIntegration(start_stream=False)
+        bw, bh = 160, 100
+        frame1 = bytes([30, 190, 50, 0] * (bw * bh))
+        svc = WindowPreviewService(niri=niri, settle_delay_ms=20, cache_refresh_ms=5000, live_interval_ms=80)
+        cfg = IslandConfig(reduced_motion=True)
+        av_mod = AudioVisualModule(preview_service=svc)
+        av_win = IslandModuleWindow(
+            module=av_mod,
+            config=cfg,
+            tab_config=EdgeTabConfig(edge="top", anchor="top right", bump_width=200),
+            niri=niri,
+        )
+        try:
+            assert av_mod.display_service is not None
+            av_mod.display_service.snapshot = lambda: DisplaySnapshot(  # type: ignore[method-assign]
+                outputs=(
+                    OutputInfo("eDP-1", make="BOE", model="Panel", width=2880, height=1920, is_focused=True),
+                ),
+                recording=False,
+                recording_path=None,
+                recording_elapsed_s=0,
+                recorder_available=True,
+            )
+            with patch.object(
+                svc._client,
+                "capture_output",
+                return_value=(frame1, WL_SHM_FORMAT_XRGB8888, bw, bh, bw * 4, 0),
+            ):
+                av_win.open_expanded_from_action()
+                assert av_mod.visual_display_view is not None
+                card = av_mod.visual_display_view.display_cards["eDP-1"]
+                self.assertTrue(card.preview_mockup.get_visible())
+                self.assertTrue(card.preview_thumb.canvas._mockup_mode)
+                self.assertEqual(svc._live_outputs, ("eDP-1",))
+
+                _pump_until(lambda: card.preview_thumb.canvas._source_pixbuf is not None)
+
+                self.assertFalse(card.preview_mockup.get_visible())
+                self.assertFalse(card.preview_thumb.canvas._mockup_mode)
+                self.assertEqual(card.preview_thumb.canvas._fit, "cover")
+                self.assertIsNotNone(card.preview_thumb.canvas._source_pixbuf)
+                self.assertEqual(card.preview_thumb.get_size_request()[1], DISPLAY_PREVIEW_HEIGHT)
+
+                # Collapsing Visual Display section stops live output polling
+                av_mod.visual_display_view.toggle_collapsed()
+                self.assertEqual(svc._live_outputs, ())
+
+                # Expanding Visual Display resumes live output polling
+                av_mod.visual_display_view.toggle_collapsed()
+                self.assertEqual(svc._live_outputs, ("eDP-1",))
+
+                # Collapsing AudioVisual tab stops live output polling
+                av_win.hide_to_bump()
+                self.assertEqual(svc._live_outputs, ())
+        finally:
+            av_win.shutdown()
+            svc.shutdown()
+            niri.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

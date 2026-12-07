@@ -103,6 +103,22 @@ def _invoke_running_action(action_name: str, args: list[str] | None = None) -> t
         return (False, "")
 
 
+def resolve_slider_thumb_hex(palette: dict[str, str]) -> str | None:
+    """Return `bg00` in light palettes and `fg00` in dark palettes (without leading `#`)."""
+    if "bg00" not in palette and "fg00" not in palette:
+        return None
+    bg_raw = palette.get("bg00", "FAF4ED").strip().lstrip("#")
+    fg_raw = palette.get("fg00", "575279").strip().lstrip("#")
+    if len(bg_raw) != 6 or len(fg_raw) != 6:
+        return None
+    try:
+        bg_luma = 299 * int(bg_raw[0:2], 16) + 587 * int(bg_raw[2:4], 16) + 114 * int(bg_raw[4:6], 16)
+        fg_luma = 299 * int(fg_raw[0:2], 16) + 587 * int(fg_raw[2:4], 16) + 114 * int(fg_raw[4:6], 16)
+    except ValueError:
+        return None
+    return fg_raw if bg_luma < fg_luma else bg_raw
+
+
 def _run_daemon(config_path: str | None, css_path: str | None, start_visible: bool) -> int:
     try:
         locale.setlocale(locale.LC_ALL, "")
@@ -143,6 +159,12 @@ def _run_daemon(config_path: str | None, css_path: str | None, start_visible: bo
         )
         windows.append(notifications_tab)
 
+    window_preview_service: WindowPreviewService | None = None
+    if cfg.columns.enabled or cfg.workspaces.enabled or cfg.audio_visual.enabled:
+        window_preview_service = WindowPreviewService(niri=niri)
+        if cfg.columns.enabled or cfg.workspaces.enabled:
+            window_preview_service.start()
+
     audio_visual_module: AudioVisualModule | None = None
     audio_visual_tab: IslandModuleWindow | None = None
     if cfg.audio_visual.enabled:
@@ -156,6 +178,7 @@ def _run_daemon(config_path: str | None, css_path: str | None, start_visible: bo
                 if island is not None
                 else (notifications_module.notif_service if notifications_module is not None else None)
             ),
+            preview_service=window_preview_service,
         )
         audio_visual_tab = IslandModuleWindow(
             module=audio_visual_module,
@@ -205,11 +228,6 @@ def _run_daemon(config_path: str | None, css_path: str | None, start_visible: bo
                 else None
             ),
         )
-
-    window_preview_service: WindowPreviewService | None = None
-    if cfg.columns.enabled or cfg.workspaces.enabled:
-        window_preview_service = WindowPreviewService(niri=niri)
-        window_preview_service.start()
 
     columns_module: ColumnsModule | None = None
     columns_tab: IslandModuleWindow | None = None
@@ -586,6 +604,14 @@ def _run_daemon(config_path: str | None, css_path: str | None, start_visible: bo
         return "250, 244, 237"
 
     bg_rgb = _bg_rgb_str()
+    thumb_hex = resolve_slider_thumb_hex(cfg.palette)
+    slider_thumb_css = (
+        f"scale.card-slider slider, scale.ui-slider slider, "
+        f"scale#music-seek slider, scale#audio-stream-vol slider "
+        f"{{ background-color: #{thumb_hex}; }}\n"
+        if thumb_hex
+        else ""
+    )
     per_shell_opacity_css = ""
     for wid, tc in (
         ("island", cfg.center),
@@ -622,8 +648,9 @@ def _run_daemon(config_path: str | None, css_path: str | None, start_visible: bo
         f".win-hover-preview, .svc-card, .ui-card {{ padding: {cfg.card_padding}px; }}\n"
         f".card-variant-media {{ padding: 0px; }}\n"
         f".audio-stream-card {{ padding: 6px {cfg.card_padding}px; }}\n"
-        f"#mpd-divider, #audio-divider, #section-divider, #visual-divider {{ min-height: {bw}px; }}\n"
+        f"#audio-divider, #section-divider, #visual-divider {{ min-height: {bw}px; }}\n"
         f"#calendar-pane-divider {{ min-width: {bw}px; }}\n"
+        f"{slider_thumb_css}"
     )
     app.set_stylesheet_from_string(override_css, compile=False, append=True)
 

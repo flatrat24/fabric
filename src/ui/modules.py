@@ -558,19 +558,17 @@ class PlayControlsSectionView(CollapsibleSection):
         self,
         *,
         player_view: PlayerSectionView,
-        mpd_divider: Gtk.Separator,
         mpd_view: PlayerSectionView,
         default_collapsed: bool = False,
         on_collapsed_changed: Callable[[], None] | None = None,
     ):
         self.player_view = player_view
-        self.mpd_divider = mpd_divider
         self.mpd_view = mpd_view
         self.body_box = Box(
             name="play-controls-body",
             orientation="v",
             spacing=6,
-            children=[player_view, mpd_divider, mpd_view],
+            children=[player_view, mpd_view],
         )
         super().__init__(
             name="play-controls-section",
@@ -588,7 +586,6 @@ class PlayControlsSectionView(CollapsibleSection):
             return
         self.player_view.set_visible(show_mpris)
         self.mpd_view.set_visible(show_mpd)
-        self.mpd_divider.set_visible(show_mpris and show_mpd)
         self._reveal_section()
 
 

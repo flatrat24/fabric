@@ -24,6 +24,13 @@
     b = hexPairToInt (builtins.substring 4 2 h);
   in "${toString r}, ${toString g}, ${toString b}";
 
+  hexLuma = rawHex: let
+    h = normalizeHex rawHex;
+    r = hexPairToInt (builtins.substring 0 2 h);
+    g = hexPairToInt (builtins.substring 2 2 h);
+    b = hexPairToInt (builtins.substring 4 2 h);
+  in 299 * r + 587 * g + 114 * b;
+
   fabricPythonPkg = (pkgs.callPackage (inputs.fabric + "/default.nix") {}).overridePythonAttrs (_: {
     pname = "fabric";
   });
@@ -102,15 +109,22 @@
     urgentHex = resolveColor "urgent" "base01";
     infoHex = resolveColor "info" "base02";
     brightnessHex = resolveColor "brightness" "base03";
+    bg00Hex = normalizeHex mergedPalette.bg00;
+    fg00Hex = normalizeHex mergedPalette.fg00;
+    sliderThumbHex =
+      if (hexLuma bg00Hex) < (hexLuma fg00Hex)
+      then fg00Hex
+      else bg00Hex;
   in pkgs.replaceVars ../src/style.css.in {
-    bg00 = normalizeHex mergedPalette.bg00;
+    bg00 = bg00Hex;
     bg01 = normalizeHex mergedPalette.bg01;
     bg02 = normalizeHex mergedPalette.bg02;
     bg00_rgb = hexToRgbStr mergedPalette.bg00;
     bg02_rgb = hexToRgbStr mergedPalette.bg02;
-    fg00 = normalizeHex mergedPalette.fg00;
+    fg00 = fg00Hex;
     fg01 = normalizeHex mergedPalette.fg01;
     fg02 = normalizeHex mergedPalette.fg02;
+    slider_thumb = sliderThumbHex;
     grey00 = normalizeHex mergedPalette.grey00;
     grey02 = normalizeHex mergedPalette.grey02;
     grey02_rgb = hexToRgbStr mergedPalette.grey02;

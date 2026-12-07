@@ -83,6 +83,26 @@ class UnifiedElementsTests(unittest.TestCase):
         self.assertTrue(v_slider.scale.get_inverted())
         self.assertIsNotNone(v_slider.icon_label)
 
+    def test_slider_thumb_color_uses_bg00_light_and_fg00_dark(self):
+        from pathlib import Path
+        from src.main import resolve_slider_thumb_hex
+
+        css_template = (Path(__file__).resolve().parents[1] / "style.css.in").read_text(encoding="utf-8")
+        self.assertIn("background-color: #@slider_thumb@;", css_template)
+
+        # Light palette -> bg00
+        self.assertEqual(
+            resolve_slider_thumb_hex({"bg00": "EFF1F5", "fg00": "4C4F69"}),
+            "EFF1F5",
+        )
+        # Dark palette -> fg00
+        self.assertEqual(
+            resolve_slider_thumb_hex({"bg00": "1E1E2E", "fg00": "CDD6F4"}),
+            "CDD6F4",
+        )
+        # Unspecified palette -> None (does not clobber pre-rendered CSS)
+        self.assertIsNone(resolve_slider_thumb_hex({}))
+
     def test_media_image_cover_scaling_and_cairo_draw(self):
         _require_gtk(self)
         import cairo

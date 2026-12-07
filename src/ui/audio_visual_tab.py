@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 import gi
 
@@ -13,7 +13,7 @@ from gi.repository import GLib, Gtk
 from fabric.widgets.box import Box
 
 from ..services.audio import AudioOutputStream, AudioOutputsService, find_matching_audio_stream
-from ..services.display import DisplayService, DisplaySnapshot, open_path_with_program
+from ..services.display import DisplayService, DisplaySnapshot, OutputInfo, open_path_with_program
 from ..services.feedback import FeedbackWatcher
 from ..services.mpd import MpdService, MpdState
 from ..services.mpris import MprisService, MprisState
@@ -27,6 +27,7 @@ from .elements import (
     UICard,
     UIDivider,
     UIDropdownList,
+    UIMediaImage,
     UIPill,
     UISlider,
     UIText,
@@ -35,6 +36,9 @@ from .elements import (
 from .module_base import ModePresentation, ModuleContext
 from .modules import AudioOutputsSectionView, PlayControlsSectionView, PlayerSectionView
 from .shell import EdgeWidgetModule
+
+if TYPE_CHECKING:
+    from ..services.screencopy import WindowPreviewService
 
 
 def _format_elapsed(seconds: int) -> str:
@@ -254,8 +258,27 @@ class SystemControlsView(Box):
         self.volume_pct_lbl.set_label(f"{clamped}%")
 
 
+DISPLAY_PREVIEW_HEIGHT = 80
+DISPLAY_PREVIEW_MIN_WIDTH = 50
+DISPLAY_PREVIEW_MAX_WIDTH = 148
+
+
+def _display_preview_size(out: OutputInfo) -> tuple[int, int]:
+    """Compute compact thumbnail `(width, height)` preserving display aspect ratio."""
+    w = int(out.width or 0)
+    h = int(out.height or 0)
+    if "90" in (out.transform or "") or "270" in (out.transform or ""):
+        w, h = h, w
+    aspect = (float(w) / float(h)) if (w > 0 and h > 0) else (16.0 / 10.0)
+    target_w = max(
+        DISPLAY_PREVIEW_MIN_WIDTH,
+        min(DISPLAY_PREVIEW_MAX_WIDTH, int(round(DISPLAY_PREVIEW_HEIGHT * aspect))),
+    )
+    return (target_w, DISPLAY_PREVIEW_HEIGHT)
+
+
 class _DisplayRecordingCard(UICard):
-    """Per-display card inside Visual Display with record / open / delete / dismiss actions."""
+    """Per-display card inside Visual Display with live display render and recording controls."""
 
     def __init__(
         self,
@@ -265,6 +288,8 @@ class _DisplayRecordingCard(UICard):
         on_open: Callable[[], None] | None,
         on_delete: Callable[[], None] | None,
         on_dismiss: Callable[[], None] | None,
+        initial_pixbuf: Any = None,
+        max_width: int | None = None,
     ):
         self.output_name = out.name
         self._on_record = on_record
@@ -272,6 +297,24 @@ class _DisplayRecordingCard(UICard):
         self._on_delete = on_delete
         self._on_dismiss = on_dismiss
         self._mode: str = "idle"
+        self._thumb_size = _display_preview_size(out)
+
+        self.preview_thumb = UIMediaImage(
+            width=self._thumb_size[0],
+            height=self._thumb_size[1],
+            border_radius=8,
+            fit="cover",
+            draw_frame=True,
+            placeholder_text="",
+            style_classes=["win-preview-thumb", "display-preview-thumb"],
+        )
+        self._mockup_title_lbl: UIText | None = None
+        self._mockup_res_lbl: UIText | None = None
+        self.preview_mockup = self._build_display_mockup(out)
+        if self.preview_thumb.overlay is not None:
+            self.preview_thumb.overlay.add_overlay(self.preview_mockup)
+            self.preview_thumb.overlay.set_overlay_pass_through(self.preview_mockup, True)
+        self.update_preview(initial_pixbuf)
 
         self.rec_dot = ColorDot("#A01A40", diameter=8, name="recording-dot")
         self.rec_dot.set_no_show_all(True)
@@ -335,20 +378,90 @@ class _DisplayRecordingCard(UICard):
             v_align="center",
         )
         self._populate_spec_pills(out)
-        self.card_divider = UIDivider(orientation="h", name="display-card-divider")
 
         pill = UIPill("ACTIVE", variant="online") if out.is_focused else None
         super().__init__(
-            variant="info",
-            orientation="v",
+            variant="media",
+            orientation="h",
             title=out.name,
             subtitle=self._format_hardware_subtitle(out),
+            leading=self.preview_thumb,
             pill=pill,
-            body=[self.specs_row, self.card_divider, self.rec_row],
-            spacing=6,
-            style_classes=["display-info-card"],
+            body=[self.specs_row, self.rec_row],
+            max_width=max_width,
+            max_height=DISPLAY_PREVIEW_HEIGHT,
+            scrollable_when_capped=False,
+            spacing=8,
+            style_classes=["audio-stream-card", "display-info-card"],
         )
+        self.title_label.set_max_width_chars(24)
+        self.subtitle_label.set_max_width_chars(26)
         self.subtitle_label.show()
+
+    def _build_display_mockup(self, out: OutputInfo) -> Box:
+        """Build compact display mockup shown until the first screencopy frame arrives."""
+        frame = Box(
+            name="display-preview-mockup",
+            orientation="v",
+            spacing=0,
+            style_classes=["win-mockup-frame"],
+            h_expand=True,
+            v_expand=True,
+            h_align="fill",
+            v_align="fill",
+        )
+        titlebar = Box(
+            orientation="h",
+            spacing=3,
+            style_classes=["win-mockup-titlebar", "display-mockup-titlebar"],
+            v_align="center",
+        )
+        self._mockup_title_lbl = UIText(
+            out.name,
+            ellipsize=True,
+            h_expand=True,
+            style_classes=["win-mockup-bar-title"],
+        )
+        titlebar.add(self._mockup_title_lbl)
+        for variant in ("max", "min", "close"):
+            dot = Box(style_classes=["win-mockup-dot", variant], v_align="center")
+            dot.set_size_request(5, 5)
+            titlebar.add(dot)
+        frame.add(titlebar)
+
+        res_text = f"{out.width}×{out.height}" if (out.width and out.height) else "display"
+        self._mockup_res_lbl = UIText(
+            res_text,
+            ellipsize=True,
+            h_align="center",
+            style_classes=["win-mockup-meta"],
+        )
+        body = Box(
+            orientation="v",
+            spacing=1,
+            style_classes=["win-mockup-body", "display-mockup-body"],
+            h_expand=True,
+            v_expand=True,
+            h_align="fill",
+            v_align="center",
+            children=[self._mockup_res_lbl],
+        )
+        frame.add(body)
+        frame.show_all()
+        frame.set_no_show_all(True)
+        return frame
+
+    def update_preview(self, pixbuf: Any) -> None:
+        """Apply live display pixbuf or show the compact mockup while awaiting capture."""
+        if pixbuf is not None:
+            self.preview_thumb.canvas.set_mockup_mode(False)
+            self.preview_mockup.hide()
+            self.preview_thumb.set_pixbuf(pixbuf, fit="cover")
+        else:
+            self.preview_thumb.canvas.set_mockup_mode(True, header_height=18)
+            self.preview_thumb.set_pixbuf(None)
+            self.preview_thumb.placeholder_label.hide()
+            self.preview_mockup.show()
 
     @staticmethod
     def _format_hardware_subtitle(out: OutputInfo) -> str:
@@ -378,6 +491,16 @@ class _DisplayRecordingCard(UICard):
         self.specs_row.show_all()
 
     def update_output(self, out: OutputInfo) -> None:
+        new_size = _display_preview_size(out)
+        if new_size != self._thumb_size:
+            self._thumb_size = new_size
+            self.preview_thumb.set_image_size(new_size[0], new_size[1])
+        if self._mockup_title_lbl is not None:
+            self._mockup_title_lbl.set_label(out.name)
+        if self._mockup_res_lbl is not None:
+            self._mockup_res_lbl.set_label(
+                f"{out.width}×{out.height}" if (out.width and out.height) else "display"
+            )
         self.title_label.set_label(out.name)
         self.subtitle_label.set_label(self._format_hardware_subtitle(out))
         self.subtitle_label.show()
@@ -464,7 +587,7 @@ class _DisplayRecordingCard(UICard):
 
 
 class VisualDisplaySectionView(UIDropdownList):
-    """Collapsible Visual Display section: per-display cards with screen recording controls."""
+    """Collapsible Visual Display section: per-display cards with live render and recording controls."""
 
     def __init__(
         self,
@@ -473,6 +596,8 @@ class VisualDisplaySectionView(UIDropdownList):
         on_open_recording: Callable[[], None] | None = None,
         on_delete_recording: Callable[[], None] | None = None,
         on_dismiss_recording: Callable[[], None] | None = None,
+        preview_service: WindowPreviewService | None = None,
+        max_width: int | None = None,
         default_collapsed: bool = False,
         on_collapsed_changed: Callable[[], None] | None = None,
     ):
@@ -480,11 +605,16 @@ class VisualDisplaySectionView(UIDropdownList):
         self._on_open_recording = on_open_recording
         self._on_delete_recording = on_delete_recording
         self._on_dismiss_recording = on_dismiss_recording
+        self._preview_service = preview_service
+        self._max_width = max_width
         self._blink_id: int | None = None
         self._blink_on: bool = True
         self._recording_active: bool = False
         self._outputs_sig: tuple[str, ...] | None = None
         self.display_cards: dict[str, _DisplayRecordingCard] = {}
+
+        if self._preview_service is not None:
+            self._preview_service.subscribe_output(self._on_output_preview_updated)
 
         self.body_box = Box(name="visual-display-body", orientation="v", spacing=6)
 
@@ -496,7 +626,28 @@ class VisualDisplaySectionView(UIDropdownList):
             default_collapsed=default_collapsed,
             on_collapsed_changed=on_collapsed_changed,
         )
+        if self._preview_service is not None:
+            self.connect("destroy", lambda *_: self._unsubscribe_previews())
         self._reveal_section()
+
+    def _unsubscribe_previews(self) -> None:
+        if self._preview_service is not None:
+            self._preview_service.unsubscribe_output(self._on_output_preview_updated)
+
+    def _on_output_preview_updated(self, output_name: str) -> None:
+        if self._preview_service is None:
+            return
+        if card := self.display_cards.get(output_name):
+            card.update_preview(self._preview_service.get_output_preview(output_name))
+
+    def active_output_names(self) -> tuple[str, ...]:
+        return self._outputs_sig or ()
+
+    def set_max_width(self, max_width: int) -> None:
+        self._max_width = max_width
+        for card in self.display_cards.values():
+            card._max_width = max_width
+            card.queue_resize()
 
     def first_record_button(self) -> UIButton | None:
         for card in self.display_cards.values():
@@ -557,12 +708,19 @@ class VisualDisplaySectionView(UIDropdownList):
                 self.body_box.add(UIText("no outputs detected", role="muted"))
             else:
                 for out in snap.outputs:
+                    initial_pb = (
+                        self._preview_service.get_output_preview(out.name)
+                        if self._preview_service is not None
+                        else None
+                    )
                     card = _DisplayRecordingCard(
                         out,
                         on_record=lambda name: self._on_toggle_recording(name),
                         on_open=self._on_open_recording,
                         on_delete=self._on_delete_recording,
                         on_dismiss=self._on_dismiss_recording,
+                        initial_pixbuf=initial_pb,
+                        max_width=self._max_width,
                     )
                     self.display_cards[out.name] = card
                     self.body_box.add(card)
@@ -613,6 +771,7 @@ class VisualDisplaySectionView(UIDropdownList):
 
     def shutdown(self) -> None:
         self._stop_blink()
+        self._unsubscribe_previews()
 
 
 class AudioVisualModule(EdgeWidgetModule):
@@ -630,6 +789,7 @@ class AudioVisualModule(EdgeWidgetModule):
         audio_outputs_service: AudioOutputsService | None = None,
         feedback: FeedbackWatcher | None = None,
         notif_service: NotificationService | None = None,
+        preview_service: WindowPreviewService | None = None,
     ):
         self._ctx: ModuleContext | None = None
         self.mpris_service = mpris_service
@@ -637,12 +797,13 @@ class AudioVisualModule(EdgeWidgetModule):
         self.audio_outputs_service = audio_outputs_service
         self.feedback = feedback
         self.notif_service = notif_service
+        self._preview_service = preview_service
+        self._is_expanded = False
         self.display_service: DisplayService | None = None
 
         self.preview_view: AudioVisualPreviewView | None = None
         self.system_controls_view: SystemControlsView | None = None
         self.player_view: PlayerSectionView | None = None
-        self.mpd_divider: UIDivider | None = None
         self.mpd_view: PlayerSectionView | None = None
         self.play_controls_view: PlayControlsSectionView | None = None
         self.audio_divider: UIDivider | None = None
@@ -713,8 +874,6 @@ class AudioVisualModule(EdgeWidgetModule):
         )
         self.player_view.set_no_show_all(True)
 
-        self.mpd_divider = UIDivider(orientation="h", name="mpd-divider", no_show_all=True)
-
         self.mpd_view = PlayerSectionView(
             on_previous=lambda: self.mpd_service.previous() if self.mpd_service else None,
             on_play_pause=lambda: self.mpd_service.play_pause() if self.mpd_service else None,
@@ -731,7 +890,6 @@ class AudioVisualModule(EdgeWidgetModule):
 
         self.play_controls_view = PlayControlsSectionView(
             player_view=self.player_view,
-            mpd_divider=self.mpd_divider,
             mpd_view=self.mpd_view,
             default_collapsed=not cfg.audio_visual_sections.play_controls_default_open,
             on_collapsed_changed=self._on_section_collapsed_changed,
@@ -766,6 +924,8 @@ class AudioVisualModule(EdgeWidgetModule):
             on_open_recording=lambda: self.display_service.open_finished_recording() if self.display_service else None,
             on_delete_recording=lambda: self.display_service.delete_finished_recording() if self.display_service else None,
             on_dismiss_recording=lambda: self.display_service.dismiss_finished_recording() if self.display_service else None,
+            preview_service=self._preview_service,
+            max_width=inner_w,
             default_collapsed=not cfg.audio_visual_sections.visual_display_default_open,
             on_collapsed_changed=self._on_section_collapsed_changed,
         )
@@ -786,12 +946,27 @@ class AudioVisualModule(EdgeWidgetModule):
         self.sync_sections()
         return self.sections_box
 
+    def _sync_live_previews(self) -> None:
+        if self._preview_service is None:
+            return
+        if (
+            self._is_expanded
+            and self.visual_display_view is not None
+            and self.visual_display_view.get_visible()
+            and not self.visual_display_view.collapsed
+        ):
+            self._preview_service.set_live_outputs(self.visual_display_view.active_output_names())
+        else:
+            self._preview_service.set_live_outputs(())
+
     def describe_snapshot(self, snapshot: Any, prev_mode: str | None) -> ModePresentation:
         pres = super().describe_snapshot(snapshot, prev_mode)
         mode_val = getattr(getattr(snapshot, "mode", None), "value", "bump")
         is_expanded = mode_val == "expanded"
+        self._is_expanded = is_expanded
         if self.preview_view is not None:
             self.preview_view.set_expanded(is_expanded)
+        self._sync_live_previews()
         return ModePresentation(
             stack_child=pres.stack_child,
             expanded=pres.expanded,
@@ -815,6 +990,7 @@ class AudioVisualModule(EdgeWidgetModule):
     def _on_display_changed(self, snap: DisplaySnapshot) -> None:
         if self.visual_display_view is not None:
             self.visual_display_view.refresh_display(snap)
+            self._sync_live_previews()
             if self._ctx is not None:
                 self._ctx.schedule_size_sync()
 
@@ -983,6 +1159,7 @@ class AudioVisualModule(EdgeWidgetModule):
         )
 
     def _on_section_collapsed_changed(self) -> None:
+        self._sync_live_previews()
         if self._ctx is not None:
             self._ctx.schedule_size_sync()
 
@@ -991,7 +1168,6 @@ class AudioVisualModule(EdgeWidgetModule):
         if (
             self.player_view is None
             or self.mpd_view is None
-            or self.mpd_divider is None
             or self.audio_outputs_view is None
             or self.audio_divider is None
             or self.visual_divider is None
@@ -1026,6 +1202,7 @@ class AudioVisualModule(EdgeWidgetModule):
 
         if self.display_service is not None:
             self.visual_display_view.refresh_display(self.display_service.snapshot())
+            self._sync_live_previews()
         if self.system_controls_view is not None:
             if self.feedback is not None and (pct := self.feedback.get_brightness()) is not None:
                 self.system_controls_view.update_brightness(pct)
@@ -1070,6 +1247,8 @@ class AudioVisualModule(EdgeWidgetModule):
         if self.sections_box is not None:
             self.sections_box.set_size_request(inner_w, -1)
         self.audio_outputs_view.set_max_width(inner_w)
+        if self.visual_display_view is not None:
+            self.visual_display_view.set_max_width(inner_w)
         if self.player_view is not None:
             self.player_view.card._max_width = inner_w
         if self.mpd_view is not None:
@@ -1116,7 +1295,13 @@ class AudioVisualModule(EdgeWidgetModule):
             if self.audio_outputs_view is not None:
                 self.audio_outputs_view.refresh(active_streams)
 
+    def on_collapse_to_bump(self) -> None:
+        self._is_expanded = False
+        self._sync_live_previews()
+
     def shutdown(self) -> None:
+        self._is_expanded = False
+        self._sync_live_previews()
         if self.visual_display_view is not None:
             self.visual_display_view.shutdown()
         if self.display_service is not None:

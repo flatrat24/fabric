@@ -1425,12 +1425,24 @@ class UiWidgetTests(unittest.TestCase):
             av_mod.player_view.refresh(mpris.get_state(), audio_stream=None)
             self.assertEqual(card.title_lbl._scroll_offset, 0.0)
 
-            # 3. Display card shows hardware subtitle and spec pills
+            # 3. Display card shows hardware subtitle, spec pills, and limits height to preview image
             disp_card = av_mod.visual_display_view.display_cards["eDP-1"]
             self.assertEqual(disp_card.subtitle_label.get_text(), "BOE Panel")
             self.assertGreaterEqual(len(disp_card.specs_row.get_children()), 4)
+            self.assertIsNotNone(disp_card.preview_thumb)
+            _thumb_w, thumb_h = disp_card.preview_thumb.get_size_request()
+            card_min_h, card_nat_h = disp_card.get_preferred_height()
+            self.assertEqual(card_min_h, thumb_h)
+            self.assertEqual(card_nat_h, thumb_h)
 
-            # 4. Dropdown toggle animates smoothly without requiring manual get_child_revealed mock
+            # 4. Play Controls has no horizontal separator between MPRIS and MPD cards
+            assert av_mod.play_controls_view is not None
+            pc_children = av_mod.play_controls_view.body_box.get_children()
+            self.assertEqual(pc_children, [av_mod.player_view, av_mod.mpd_view])
+            self.assertFalse(any(isinstance(ch, Gtk.Separator) for ch in pc_children))
+            self.assertIsNone(getattr(av_mod, "mpd_divider", None))
+
+            # 5. Dropdown toggle animates smoothly without requiring manual get_child_revealed mock
             av_win._anim_from_expand_alt = None
             av_win._anim_to_expand_alt = None
             av_win._sync_window_size()

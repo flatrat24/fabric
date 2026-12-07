@@ -129,7 +129,6 @@ progressbar.osd-bar.muted progress {
   border-top: @border_width@px solid #@grey00@;
 }
 
-#mpd-divider,
 #audio-divider,
 #section-divider,
 #visual-divider {
@@ -338,7 +337,7 @@ scale.card-slider slider,
 scale.ui-slider slider,
 scale#music-seek slider,
 scale#audio-stream-vol slider {
-  background-color: #@fg00@;
+  background-color: #@slider_thumb@;
   border: none;
   outline-style: none;
   box-shadow: none;
@@ -730,6 +729,11 @@ window.fabric-widget-window {
   min-height: 24px;
 }
 
+.display-mockup-titlebar {
+  padding: 0 5px;
+  min-height: 18px;
+}
+
 .win-mockup-dot {
   min-width: 6px;
   min-height: 6px;
@@ -757,6 +761,10 @@ window.fabric-widget-window {
 
 .win-mockup-body {
   padding: 6px 10px;
+}
+
+.display-mockup-body {
+  padding: 2px 6px;
 }
 
 .win-mockup-app {
