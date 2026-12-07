@@ -140,6 +140,7 @@
                                     <a href="{{ tab.link | safe }}" class="tab install-tab-link">{{< icon name="arrow-up-right-from-square" class="text-xs mr-1 text-base-content/50" />}}{{ tab.name }}</a>
                                 {% else %}
                                     <input type="radio" name="easy_command_tabs" id="easy-command-tab-{{ loop.index0 }}" class="tab" aria-label="{{ tab.name }}" {% if loop.index0 == 0 %}checked="checked"{% endif %} />
+                                    <label class="install-tab-label" for="easy-command-tab-{{ loop.index0 }}">{{ tab.name }}</label>
                                     <div class="tab-content install-tab-content bg-base-100 border-base-300 p-6 rounded-b-lg" role="tabpanel" aria-labelledby="easy-command-tab-{{ loop.index0 }}">
                                         <div class="install-code-block">
                                             <div class="install-code-line">
@@ -174,31 +175,18 @@
                         </p>
                     {% endif %}
                 </div>
-                {% if section.extra.showcase_section.tabs %}
-                <div class="w-full max-w-5xl mx-auto">
-                    <div class="tabs tabs-lifted tabs-lg justify-center mb-0 w-full">
-                        {% for tab in section.extra.showcase_section.tabs %}
-                        <input type="radio" name="showcase_tabs"
-                               id="tab-{{ loop.index0 }}"
-                               class="tab text-lg font-semibold"
-                               aria-label="{{ tab.name }}"
-                               {% if loop.index0 == 0 %}checked="checked"{% endif %} />
-                        <div class="tab-content rounded-box p-8 md:p-12">
-                            {% if tab.image %}
-                            <div class="flex justify-center">
-                                <img src="{{ tab.image | safe }}"
-                                     alt="{{ tab.title }}"
-                                     class="h-auto" />
+                {% if section.extra.showcase_section.cards %}
+                <div class="showcase-gallery">
+                        {% for card in section.extra.showcase_section.cards %}
+                        <figure class="showcase-card">
+                            <div class="showcase-image">
+                                <img src="{{ get_url(path=card.image) | safe }}"
+                                     alt="{{ card.title }}"
+                                     loading="lazy" decoding="async" />
                             </div>
-                            {% else %}
-                            <div class="text-center max-w-3xl mx-auto">
-                                <h3 class="text-3xl font-bold mb-4 hero-title">{{ tab.title }}</h3>
-                                <p class="text-lg hero-description leading-relaxed">{{ tab.description }}</p>
-                            </div>
-                            {% endif %}
-                        </div>
+                            <figcaption>{{ card.title }}</figcaption>
+                        </figure>
                         {% endfor %}
-                    </div>
                 </div>
                 {% endif %}
             </div>
