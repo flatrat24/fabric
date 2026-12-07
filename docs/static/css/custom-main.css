@@ -1,0 +1,746 @@
+/* Fabric Island Design Language Theme (matches src/style.css.in + nix/defaults.nix) */
+
+:root,
+[data-theme="goyo-light"] {
+    --fi-bg00: #FAF4ED;
+    --fi-bg01: #FFFAF3;
+    --fi-bg02: #F2E9E1;
+    --fi-fg00: #575279;
+    --fi-fg01: #9893A5;
+    --fi-fg02: #393552;
+    --fi-grey00: #DFDAD9;
+    --fi-grey01: #F4EDE8;
+    --fi-grey02: #CECACD;
+    --fi-hover-gray: rgba(206, 202, 205, 0.42);
+    --fi-base01: #A01A40;
+    --fi-base02: #4C9344;
+    --fi-base03: #EFAE23;
+    --fi-base04: #408FF4;
+    --fi-base05: #6352BF;
+
+    --color-base-100: #FAF4ED;
+    --color-base-200: #FFFAF3;
+    --color-base-300: #F2E9E1;
+    --color-base-content: #575279;
+    --color-primary: #408FF4;
+    --color-secondary: #6352BF;
+    --color-accent: #4C9344;
+    --color-neutral: #DFDAD9;
+    --goyo-bg-from: #FAF4ED;
+    --goyo-bg-to: #FAF4ED;
+    --goyo-hero-from: #FAF4ED;
+    --goyo-hero-mid: #F2E9E1;
+    --goyo-hero-to: #FAF4ED;
+}
+
+/* Dark mode flips bg and fg while keeping exact same accent colors */
+[data-theme="goyo-dark"] {
+    --fi-bg00: #393552;
+    --fi-bg01: #443F5E;
+    --fi-bg02: #575279;
+    --fi-fg00: #FAF4ED;
+    --fi-fg01: #DFDAD9;
+    --fi-fg02: #FFFAF3;
+    --fi-grey00: #6C668E;
+    --fi-grey01: #4B4666;
+    --fi-grey02: #9893A5;
+    --fi-hover-gray: rgba(206, 202, 205, 0.22);
+    --fi-base01: #A01A40;
+    --fi-base02: #4C9344;
+    --fi-base03: #EFAE23;
+    --fi-base04: #408FF4;
+    --fi-base05: #6352BF;
+
+    --color-base-100: #393552;
+    --color-base-200: #443F5E;
+    --color-base-300: #575279;
+    --color-base-content: #FAF4ED;
+    --color-primary: #408FF4;
+    --color-secondary: #6352BF;
+    --color-accent: #4C9344;
+    --color-neutral: #6C668E;
+    --goyo-bg-from: #393552;
+    --goyo-bg-to: #393552;
+    --goyo-hero-from: #393552;
+    --goyo-hero-mid: #575279;
+    --goyo-hero-to: #393552;
+}
+
+/* Global typography & flat widget surfaces */
+html,
+body {
+    font-family: monospace, "BlexMono Nerd Font", "BlexMono Nerd Font Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+    background: var(--fi-bg00) !important;
+    color: var(--fi-fg00) !important;
+    transition: background-color 220ms ease, color 220ms ease;
+}
+
+/* Header & Footer cleanly blend with alternating sections without harsh full-width divider lines */
+header,
+.navbar,
+footer {
+    background-color: var(--fi-bg00) !important;
+    border-bottom: none !important;
+    border-top: none !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    transition: background-color 220ms ease, color 220ms ease;
+}
+
+/* Header brand icon + fabric-island title with smooth light/dark transitions */
+.fabric-brand-link {
+    color: var(--fi-fg02) !important;
+    text-decoration: none !important;
+    border-bottom: none !important;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease, color 220ms ease !important;
+}
+
+.fabric-brand-link:hover {
+    background-color: var(--fi-hover-gray) !important;
+    transform: scale(1.03) !important;
+}
+
+.fabric-brand-icon rect,
+.fabric-brand-icon circle {
+    transition: fill 220ms ease, stroke 220ms ease;
+}
+
+.fabric-brand-title {
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--fi-fg02);
+}
+
+.drawer-side aside,
+.drawer-side .menu {
+    background-color: var(--fi-bg00) !important;
+    color: var(--fi-fg00) !important;
+    border-right: 3px solid var(--fi-grey00) !important;
+}
+
+/* Header navbar buttons & left-justified dropdown menus */
+.navbar .menu > li > a,
+.navbar .menu > li > .dropdown > [role="button"],
+.navbar .menu > li.dropdown > [role="button"],
+.navbar button,
+.navbar .btn {
+    justify-content: center !important;
+    gap: 0.45rem !important;
+    border-radius: 8px !important;
+    color: var(--fi-fg00) !important;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease, color 220ms ease !important;
+}
+
+.navbar .menu > li > a:hover,
+.navbar .menu > li.dropdown > [role="button"]:hover,
+.navbar button:hover,
+.navbar .btn:hover {
+    background-color: var(--fi-hover-gray) !important;
+    color: var(--fi-fg02) !important;
+    transform: scale(1.03) !important;
+}
+
+.dropdown-content.menu {
+    min-width: 14.5rem !important;
+    padding: 0.45rem !important;
+    margin-top: 0.5rem !important;
+    background-color: var(--fi-bg01) !important;
+    border: 3px solid var(--fi-grey02) !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 0.2rem !important;
+}
+
+.dropdown-content.menu li {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+.dropdown-content.menu li::before {
+    display: none !important;
+}
+
+.dropdown-content.menu li > a,
+.dropdown-content.menu li > a.btn {
+    display: flex !important;
+    width: 100% !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    text-align: left !important;
+    padding: 0.5rem 0.75rem !important;
+    min-height: 0 !important;
+    height: auto !important;
+    gap: 0.6rem !important;
+    border-radius: 8px !important;
+    border: none !important;
+    background: transparent !important;
+    color: var(--fi-fg00) !important;
+    font-weight: 600 !important;
+    box-shadow: none !important;
+    transition: background-color 200ms ease !important;
+}
+
+.dropdown-content.menu li > a:hover,
+.dropdown-content.menu li > a.btn:hover {
+    background-color: var(--fi-hover-gray) !important;
+    color: var(--fi-fg02) !important;
+}
+
+/* Remove generic web blur orbs and gray slate gradient overlays */
+.hero-background,
+[data-theme="goyo-dark"] .hero-background,
+[data-theme="goyo-light"] .hero-background {
+    background: transparent !important;
+}
+
+.blur-3xl,
+.blur-lg,
+.hero-background + div,
+.bg-gradient-to-b,
+.bg-gradient-to-r.from-slate-800\/20 {
+    display: none !important;
+}
+
+/* Alternating bg00 / bg02 landing page sections (no horizontal lines between sections) */
+main.mx-auto > div.relative:nth-of-type(odd) {
+    background-color: var(--fi-bg02) !important;
+}
+
+main.mx-auto > div.relative:nth-of-type(even) {
+    background-color: var(--fi-bg00) !important;
+}
+
+/* Final CTA ("Build a Widget") banner explicitly bg02 with clean contrast */
+main.mx-auto > div.relative:last-of-type {
+    background-color: var(--fi-bg02) !important;
+}
+
+main.mx-auto > nav.mt-12 {
+    border-top: none !important;
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+}
+
+/* Headings match panel-title / panel-header aesthetic */
+h1,
+[data-theme="goyo-dark"] h1,
+[data-theme="goyo-light"] h1,
+.hero-title,
+[data-theme="goyo-dark"] .hero-title,
+[data-theme="goyo-light"] .hero-title {
+    background: none !important;
+    background-image: none !important;
+    -webkit-background-clip: border-box !important;
+    background-clip: border-box !important;
+    color: var(--fi-fg02) !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.02em;
+}
+
+h2 {
+    color: var(--fi-fg02) !important;
+    border-bottom: 3px solid var(--fi-grey00);
+    padding-bottom: 0.4rem;
+}
+
+/* Remove horizontal rule under centered landing section titles */
+main.mx-auto > div.relative h2 {
+    border-bottom: none !important;
+    padding-bottom: 0 !important;
+}
+
+h2::after,
+[data-theme="goyo-dark"] h2::after,
+[data-theme="goyo-light"] h2::after {
+    display: none !important;
+}
+
+h3,
+h4,
+.feature-title {
+    color: var(--fi-fg02) !important;
+}
+
+p,
+li,
+td,
+.hero-description,
+.feature-description,
+[data-theme="goyo-dark"] .hero-description,
+[data-theme="goyo-light"] .hero-description {
+    color: var(--fi-fg00) !important;
+}
+
+/* Badges match .ui-pill / .state-pill */
+.hero-badge,
+[data-theme="goyo-dark"] .hero-badge,
+[data-theme="goyo-light"] .hero-badge {
+    background: var(--fi-bg01) !important;
+    color: var(--fi-base02) !important;
+    border: 3px solid var(--fi-grey00) !important;
+    border-radius: 8px !important;
+    font-weight: 700 !important;
+    box-shadow: none !important;
+}
+
+/* Widget-style buttons: crisp 3px borders, smooth scale + subtle gray fade on hover (never changing border color) */
+.hero-cta-primary,
+.hero-cta-secondary,
+.btn-final-cta-section,
+.nav-button,
+.copy-code-button,
+.copy-heading-link-button,
+.install-tab-link,
+.tabs > .tab,
+[data-theme="goyo-dark"] .hero-cta-primary,
+[data-theme="goyo-light"] .hero-cta-primary,
+[data-theme="goyo-dark"] .hero-cta-secondary,
+[data-theme="goyo-light"] .hero-cta-secondary,
+[data-theme="goyo-dark"] .btn-final-cta-section,
+[data-theme="goyo-light"] .btn-final-cta-section,
+[data-theme="goyo-dark"] .nav-button,
+[data-theme="goyo-light"] .nav-button,
+[data-theme="goyo-dark"] .copy-code-button,
+[data-theme="goyo-light"] .copy-code-button,
+[data-theme="goyo-dark"] .copy-heading-link-button,
+[data-theme="goyo-light"] .copy-heading-link-button {
+    background-image: none !important;
+    background: var(--fi-bg01) !important;
+    color: var(--fi-fg00) !important;
+    border: 3px solid var(--fi-grey00) !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+    transform: scale(1) !important;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease, color 220ms ease !important;
+}
+
+.hero-cta-primary,
+[data-theme="goyo-dark"] .hero-cta-primary,
+[data-theme="goyo-light"] .hero-cta-primary,
+.btn-final-cta-section,
+[data-theme="goyo-dark"] .btn-final-cta-section,
+[data-theme="goyo-light"] .btn-final-cta-section {
+    border-color: var(--fi-base02) !important;
+    color: var(--fi-fg02) !important;
+}
+
+.hero-cta-primary > div,
+.btn-final-cta-section > div {
+    display: none !important;
+}
+
+.hero-cta-primary:hover,
+.hero-cta-secondary:hover,
+.btn-final-cta-section:hover,
+.nav-button:hover,
+.copy-code-button:hover,
+.copy-heading-link-button:hover,
+.install-tab-link:hover,
+.tabs > .tab:hover,
+[data-theme="goyo-dark"] .hero-cta-secondary:hover,
+[data-theme="goyo-light"] .hero-cta-secondary:hover,
+[data-theme="goyo-dark"] .nav-button:hover,
+[data-theme="goyo-light"] .nav-button:hover,
+[data-theme="goyo-dark"] .copy-heading-link-button:hover,
+[data-theme="goyo-light"] .copy-heading-link-button:hover {
+    background-color: var(--fi-hover-gray) !important;
+    background: var(--fi-hover-gray) !important;
+    box-shadow: none !important;
+    transform: scale(1.03) !important;
+}
+
+.tabs.tabs-lift.max-w-4xl {
+    width: 100% !important;
+    max-width: 52rem !important;
+}
+
+.tabs > .tab {
+    margin: 0 4px 6px 4px !important;
+    padding: 0.45rem 0.9rem !important;
+    height: auto !important;
+    min-height: 2.25rem !important;
+    font-weight: 600 !important;
+    --tab-bg: var(--fi-bg01);
+    --tab-border-color: var(--fi-grey00);
+    --tab-corner-bg: transparent;
+}
+
+/* Suppress DaisyUI tabs-lift/tabs-lifted radial corner artifacts (::before) while preserving radio button labels (::after) */
+.tabs > .tab::before,
+.tabs-lift > .tab::before,
+.tabs-lifted > .tab::before,
+:is(.tabs-lift > .tab):before,
+:is(.tabs-lifted > .tab):before {
+    display: none !important;
+    content: none !important;
+    background: none !important;
+    background-image: none !important;
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+}
+
+.tabs > .tab:is(input[type="radio"])::after {
+    content: attr(aria-label) !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    color: inherit !important;
+    position: static !important;
+    opacity: 1 !important;
+    font-size: 0.92rem !important;
+    font-weight: 600 !important;
+}
+
+.tabs > .tab:checked,
+.tabs > .tab[aria-selected="true"] {
+    border-color: var(--fi-base05) !important;
+    background: var(--fi-bg01) !important;
+    color: var(--fi-fg02) !important;
+}
+
+.tabs > .tab:checked:hover {
+    background: var(--fi-hover-gray) !important;
+}
+
+/* System Map feature cards are non-clickable: no hover size or appearance change */
+.feature-card,
+[data-theme="goyo-dark"] .feature-card,
+[data-theme="goyo-light"] .feature-card {
+    background: var(--fi-bg01) !important;
+    border: 3px solid var(--fi-grey00) !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+    transform: none !important;
+    transition: background-color 220ms ease, border-color 220ms ease !important;
+    cursor: default !important;
+}
+
+.feature-card:hover,
+.group:hover .feature-card,
+[data-theme="goyo-dark"] .feature-card:hover,
+[data-theme="goyo-light"] .feature-card:hover {
+    background: var(--fi-bg01) !important;
+    border-color: var(--fi-grey00) !important;
+    box-shadow: none !important;
+    transform: none !important;
+}
+
+.feature-icon-bg,
+[data-theme="goyo-dark"] .feature-icon-bg,
+[data-theme="goyo-light"] .feature-icon-bg {
+    background: var(--fi-bg02) !important;
+    border: 3px solid var(--fi-grey00) !important;
+    border-radius: 8px !important;
+}
+
+.feature-icon,
+[data-theme="goyo-dark"] .feature-icon,
+[data-theme="goyo-light"] .feature-icon {
+    color: var(--fi-base04) !important;
+}
+
+/* Showcase & Easy-Command containers: NO nested boxes */
+.tab-content {
+    background: var(--fi-bg01) !important;
+    border: 3px solid var(--fi-grey00) !important;
+    border-radius: 16px !important;
+    padding: 16px !important;
+    box-shadow: none !important;
+    margin-top: 4px !important;
+    width: 100% !important;
+}
+
+/* Quick Commands: constant-width terminal shell styled as `sh` matching user's zsh/starship prompt (no bold text) */
+.tab-content.install-tab-content {
+    background: var(--fi-bg01) !important;
+    border: 3px solid var(--fi-grey00) !important;
+    border-radius: 12px !important;
+    padding: 0 !important;
+    margin-top: 4px !important;
+    overflow: hidden;
+    width: 100% !important;
+    max-width: 52rem !important;
+    min-width: 100% !important;
+    text-align: left;
+    font-weight: 400 !important;
+}
+
+.install-tab-content .install-code-block {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    font-weight: 400 !important;
+}
+
+.install-tab-content .install-code-block::before {
+    content: "sh";
+    display: block;
+    background: var(--fi-bg02);
+    border-bottom: 2px solid var(--fi-grey00);
+    padding: 0.4rem 0.95rem;
+    font-size: 0.78rem;
+    font-weight: 400 !important;
+    color: var(--fi-fg01);
+    letter-spacing: 0.01em;
+}
+
+.install-tab-content .install-code-line {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    width: 100%;
+    padding: 0.85rem 1.05rem;
+    font-size: 0.92rem;
+    line-height: 1.5;
+    font-weight: 400 !important;
+    overflow-x: auto;
+}
+
+.install-tab-content .sh-prompt {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-shrink: 0;
+    user-select: none;
+    -webkit-user-select: none;
+    font-weight: 400 !important;
+}
+
+.install-tab-content .sh-dir {
+    color: var(--fi-fg00);
+    font-weight: 400 !important;
+}
+
+.install-tab-content .sh-sigil {
+    display: inline-block;
+    background: var(--fi-bg02);
+    color: var(--fi-base02);
+    padding: 0.08rem 0.5rem;
+    border-radius: 3px;
+    font-weight: 400 !important;
+    line-height: 1.35;
+}
+
+.install-tab-content .install-code,
+[data-theme="goyo-dark"] .install-tab-content .install-code,
+[data-theme="goyo-light"] .install-tab-content .install-code {
+    display: inline !important;
+    width: auto !important;
+    flex: 1 1 auto;
+    background: transparent !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    font-size: 0.92rem !important;
+    line-height: 1.5 !important;
+    font-weight: 400 !important;
+    color: var(--fi-fg02) !important;
+    white-space: nowrap;
+}
+
+.tab-content > div.flex {
+    width: 100%;
+    padding: 0;
+}
+
+.tab-content img,
+main img {
+    width: auto !important;
+    max-width: 100% !important;
+    height: auto !important;
+    border-radius: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 auto !important;
+    transform: none !important;
+}
+
+main img:hover {
+    transform: none !important;
+}
+
+/* Code blocks & inline chips */
+pre,
+[data-theme="goyo-dark"] pre,
+[data-theme="goyo-light"] pre {
+    background: var(--fi-bg01) !important;
+    border: 3px solid var(--fi-grey00) !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+    padding: 1rem 1.25rem !important;
+}
+
+pre::before,
+[data-theme="goyo-dark"] pre::before,
+[data-theme="goyo-light"] pre::before {
+    display: none !important;
+}
+
+pre code,
+[data-theme="goyo-dark"] pre code,
+[data-theme="goyo-light"] pre code {
+    color: var(--fi-fg02) !important;
+    background: transparent !important;
+}
+
+[data-theme="goyo-dark"] pre code span {
+    filter: brightness(1.45) saturate(1.1);
+}
+
+:not(pre) > code,
+[data-theme="goyo-dark"] :not(pre) > code,
+[data-theme="goyo-light"] :not(pre) > code {
+    background: var(--fi-bg02) !important;
+    color: var(--fi-fg02) !important;
+    border: 1.5px solid var(--fi-grey00) !important;
+    border-radius: 6px !important;
+    padding: 0.1rem 0.35rem !important;
+    font-weight: 600;
+}
+
+/* Notification-card-inspired blockquotes */
+blockquote,
+[data-theme="goyo-dark"] blockquote,
+[data-theme="goyo-light"] blockquote {
+    background: var(--fi-bg01) !important;
+    border: 3px solid var(--fi-grey00) !important;
+    border-left: 5px solid var(--fi-base04) !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+    padding: 0.85rem 1.15rem !important;
+    margin: 1.25rem 0 !important;
+    font-style: normal !important;
+}
+
+blockquote p {
+    font-size: 0.95rem !important;
+}
+
+/* Tables match card + 3px divider style */
+table {
+    background: var(--fi-bg01) !important;
+    border: 3px solid var(--fi-grey00) !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+    border-collapse: separate !important;
+    border-spacing: 0 !important;
+}
+
+th,
+[data-theme="goyo-dark"] th,
+[data-theme="goyo-light"] th {
+    background: var(--fi-bg02) !important;
+    color: var(--fi-fg02) !important;
+    border-bottom: 3px solid var(--fi-grey00) !important;
+    padding: 0.6rem 0.85rem !important;
+}
+
+td {
+    border-bottom: 1.5px solid var(--fi-grey00) !important;
+    padding: 0.55rem 0.85rem !important;
+}
+
+tr:last-child td {
+    border-bottom: none !important;
+}
+
+tr:hover {
+    background: var(--fi-hover-gray) !important;
+}
+
+/* Links & TOC */
+main a {
+    color: var(--fi-base04) !important;
+    border-bottom: 1.5px solid transparent;
+}
+
+main a:hover {
+    border-bottom-color: var(--fi-base04);
+}
+
+.toc-link {
+    color: var(--fi-fg01) !important;
+}
+
+.toc-link.active {
+    color: var(--fi-base05) !important;
+    font-weight: 700 !important;
+}
+
+/* Sleek squircle unordered bullets properly centered on the first line of text */
+main ul li {
+    padding-left: 1.35rem !important;
+    margin-bottom: 0.5rem !important;
+    line-height: 1.8 !important;
+}
+
+main ul li::before,
+[data-theme="goyo-dark"] main ul li::before,
+[data-theme="goyo-light"] main ul li::before {
+    content: "";
+    position: absolute;
+    left: 0.25rem;
+    top: 0.69rem;
+    width: 0.44rem;
+    height: 0.44rem;
+    border-radius: 32%;
+    background-color: var(--fi-fg01);
+    color: var(--fi-fg01);
+    opacity: 0.85;
+    font-size: 0;
+}
+
+main ul ul li::before,
+[data-theme="goyo-dark"] main ul ul li::before,
+[data-theme="goyo-light"] main ul ul li::before {
+    background-color: transparent;
+    border: 1.5px solid var(--fi-fg01);
+    opacity: 0.75;
+}
+
+/* Smaller, sleek ordered list counters aligned cleanly with text baseline */
+main ol li {
+    padding-left: 1.85rem !important;
+    margin-bottom: 0.6rem !important;
+    line-height: 1.8 !important;
+}
+
+main ol li::before,
+[data-theme="goyo-dark"] main ol li::before,
+[data-theme="goyo-light"] main ol li::before {
+    content: counter(list-counter);
+    position: absolute;
+    left: 0;
+    top: 0.28rem;
+    width: 1.25rem;
+    height: 1.25rem;
+    min-width: 1.25rem;
+    min-height: 1.25rem;
+    border-radius: 0.32rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: none;
+    background: var(--fi-bg02) !important;
+    border: 1.5px solid var(--fi-grey00);
+    color: var(--fi-fg00) !important;
+    opacity: 0.95;
+}
+
+/* Compact vertical spacing on landing sections */
+.py-20.md\:py-40 {
+    padding-top: 3.25rem !important;
+    padding-bottom: 3.25rem !important;
+}

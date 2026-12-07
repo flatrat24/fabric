@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <style>
+    :root {
+      --fi-bg01: #FFFAF3;
+      --fi-bg02: #F2E9E1;
+      --fi-fg00: #575279;
+      --fi-grey00: #DFDAD9;
+      --fi-base01: #A01A40;
+      --fi-base02: #4C9344;
+      --fi-base03: #EFAE23;
+      --fi-base04: #408FF4;
+      --fi-base05: #6352BF;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --fi-bg01: #443F5E;
+        --fi-bg02: #575279;
+        --fi-fg00: #FAF4ED;
+        --fi-grey00: #6C668E;
+      }
+    }
+  </style>
+  <!-- Square abstracted widget shell (no top bump) -->
+  <rect x="6" y="6" width="52" height="52" rx="14" fill="var(--fi-bg01)" stroke="var(--fi-base05)" stroke-width="3.5"/>
+  <!-- Top compact status row + divider -->
+  <circle cx="17" cy="18" r="3.2" fill="var(--fi-base02)"/>
+  <rect x="24" y="15.75" width="24" height="4.5" rx="2.25" fill="var(--fi-grey00)"/>
+  <rect x="13.5" y="25.5" width="37" height="2.2" rx="1.1" fill="var(--fi-grey00)"/>
+  <!-- Interactive slider strip -->
+  <rect x="13.5" y="32" width="37" height="5.5" rx="2.75" fill="var(--fi-grey00)"/>
+  <rect x="13.5" y="32" width="23" height="5.5" rx="2.75" fill="var(--fi-base04)"/>
+  <circle cx="36.5" cy="34.75" r="4.2" fill="var(--fi-fg00)"/>
+  <!-- Bottom two sub-widget pills -->
+  <rect x="13.5" y="42.5" width="17" height="8" rx="3.2" fill="var(--fi-base03)"/>
+  <rect x="33.5" y="42.5" width="17" height="8" rx="3.2" fill="var(--fi-bg02)" stroke="var(--fi-base01)" stroke-width="2.2"/>
+</svg>

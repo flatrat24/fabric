@@ -1,0 +1,106 @@
+base_url = "http://127.0.0.1:1111"
+title = "Fabric Island"
+description = "Modular edge-attached Dynamic Island and desktop widgets for Wayland and Niri."
+theme = "goyo"
+
+build_search_index = true
+default_language = "en"
+generate_feeds = false
+generate_sitemap = true
+
+taxonomies = [
+    { name = "tags", feed = false },
+]
+
+[markdown]
+bottom_footnotes = true
+
+[markdown.highlighting]
+theme = "github-light"
+
+[translations]
+errata_section = "Updates"
+sidebar_feeds = "Feeds"
+global_feed = "Global Feed"
+category_feeds = "Category Feeds"
+all_posts = "All Pages"
+copy = "Copy"
+copied = "Copied"
+failed_to_copy = "Copy failed"
+next = "Next"
+back_to = "Back to"
+previous = "Previous"
+edit_page = "Edit this page"
+found_error_alert = "Found an error?"
+open_issue = "Open an issue."
+attribution = "Verified fixes receive attribution."
+found_typo_alert = "Found a typo?"
+fork_and_pr = "Fork, edit, and open a pull request."
+copy_url_msg = "Copy URL"
+share_on_x = "Share on X"
+toc_title = "ON THIS PAGE"
+
+[extra]
+enable_custom_css = true
+errata_badge_dark = "badge-soft badge-accent"
+errata_badge_light = "badge-soft badge-accent"
+issue_and_typo_badge_light = "alert-soft alert-accent"
+issue_and_typo_badge_dark = "alert-accent"
+footer_html = "<span>Fabric Island v1.0.1 • GPL-3.0-or-later • Built with <a href='https://www.getzola.org' class='font-medium'>Zola</a> and <a href='https://github.com/hahwul/goyo' class='font-medium'>Goyo</a></span>"
+default_thumbnail = "images/showcase/center-states.png"
+gtag = ""
+
+nav = [
+    { name = "Users", type = "dropdown", icon = "desktop", members = [
+        { name = "Showcase", url = "/users/showcase/", type = "url", icon = "images" },
+        { name = "Installation", url = "/users/installation/", type = "url", icon = "download" },
+        { name = "Configuration", url = "/users/configuration/", type = "url", icon = "sliders" },
+        { name = "fabricctl CLI", url = "/users/fabricctl/", type = "url", icon = "terminal" },
+    ] },
+    { name = "Developers", type = "dropdown", icon = "code", members = [
+        { name = "Architecture", url = "/developers/architecture/", type = "url", icon = "diagram-project" },
+        { name = "Widget Walkthrough", url = "/developers/widget-walkthrough/", type = "url", icon = "puzzle-piece" },
+        { name = "UI Elements", url = "/developers/elements/", type = "url", icon = "cubes" },
+        { name = "Services", url = "/developers/services/", type = "url", icon = "gears" },
+        { name = "Helpers & Shell", url = "/developers/helpers/", type = "url", icon = "toolbox" },
+        { name = "Contributing", url = "/developers/contributing/", type = "url", icon = "code-branch" },
+    ] },
+    { name = "API (pydoc)", url = "/developers/api/", type = "url", icon = "book" },
+    { name = "Source", url = "https://codeberg.org/flatrat24/fabric", type = "url", icon = "git" },
+]
+
+edit_url = "https://codeberg.org/flatrat24/fabric/_edit/main/docs"
+issue_url = "https://codeberg.org/flatrat24/fabric/issues"
+
+[extra.favicon]
+base_path = "/images/"
+favicon_96x96 = "/images/fabric-logo.svg"
+favicon_svg = "/images/fabric-logo.svg"
+favicon_ico = "/images/fabric-logo.svg"
+apple_touch_icon = "/images/fabric-logo.svg"
+
+[extra.logo]
+text = "Fabric Island"
+image_path = "images/fabric-logo.svg"
+image_padding = "6px"
+
+[extra.theme]
+colorset = "light"
+brightness = "normal"
+disable_toggle = false
+default_theme_dark = "goyo-dark"
+default_theme_light = "goyo-light"
+
+[extra.font]
+enabled = false
+name = ""
+path = ""
+
+[extra.sidebar]
+expand_depth = 2
+disable_root_hide = false
+enable_desktop_menu = true
+
+[extra.share]
+copy_url = false
+x = false
