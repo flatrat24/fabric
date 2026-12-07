@@ -60,6 +60,12 @@ See the [Installation Guide](docs/content/users/installation.md) for NixOS, Home
 
 Read all guides on the Zola documentation site:
 
+The landing page shows all widget previews in a card gallery. Widget images,
+syntax highlighting, and Mermaid diagrams follow the site's light/dark toggle;
+code blocks and homepage commands have icon-only copy controls. Regenerate the
+GTK showcase assets with `python docs/scripts/render_showcase.py` (light) and
+`python docs/scripts/render_showcase.py --theme dark` in the development shell.
+
 ```bash
 nix run git+https://codeberg.org/flatrat24/fabric#documentation
 ```

@@ -4,7 +4,7 @@ title = "Fabric Island"
 
 [extra]
 version = "v1.0.1"
-section_order = ["hero", "easy_command", "showcase", "features", "final_cta"]
+section_order = ["hero", "easy_command", "showcase", "final_cta"]
 
 [extra.hero]
 title = "Fabric Island"
@@ -48,69 +48,35 @@ link = "/users/installation/"
 title = "Showcase"
 subtitle = "True GTK3 renders of the seven Fabric Island widgets."
 
-[[extra.showcase_section.tabs]]
+[[extra.showcase_section.cards]]
 name = "Center & Popups"
 title = "Center Pill, OSDs, Music, and Notifications"
 description = "Volume, brightness, music, and notification popups float cleanly near the top edge."
 image = "/images/showcase/center-states.png"
 
-[[extra.showcase_section.tabs]]
+[[extra.showcase_section.cards]]
 name = "Audio & Visual"
 title = "Media, Audio Streams, and Visual Display"
 description = "Control brightness, volume, MPRIS/MPD players, per-app streams, and recording."
 image = "/images/showcase/audio-visual.png"
 
-[[extra.showcase_section.tabs]]
+[[extra.showcase_section.cards]]
 name = "Notifications"
 title = "Notifications History Widget"
 description = "Inspect unread count badges, open source apps, or clear messages."
 image = "/images/showcase/notifications.png"
 
-[[extra.showcase_section.tabs]]
+[[extra.showcase_section.cards]]
 name = "Columns & Workspaces"
 title = "Niri Columns and Workspace Flyout"
 description = "Hover window buttons or workspace badges to inspect windows and live previews."
 image = "/images/showcase/columns-workspaces.png"
 
-[[extra.showcase_section.tabs]]
+[[extra.showcase_section.cards]]
 name = "Services & Calendar"
 title = "System Services and ICS Calendar"
 description = "Monitor Wi-Fi, Bluetooth, WireGuard, remote hosts, and Monday-start schedules."
 image = "/images/showcase/services-calendar.png"
-
-[extra.features_section]
-title = "System Map"
-description = "Select a section from the top menu or cards below."
-
-[[extra.features_section.features]]
-title = "Seven Edge Widgets"
-desc = "Center, notifications, audio-visual, columns, workspaces, services, calendar."
-icon = "layer-group"
-
-[[extra.features_section.features]]
-title = "Installation & Nix"
-desc = "NixOS module, Home Manager module, and mkFabric builder."
-icon = "download"
-
-[[extra.features_section.features]]
-title = "Configuration"
-desc = "Edge placement, bump size, palette tokens, and durations."
-icon = "sliders"
-
-[[extra.features_section.features]]
-title = "fabricctl CLI"
-desc = "D-Bus widget control with bash, zsh, fish, and nushell completions."
-icon = "terminal"
-
-[[extra.features_section.features]]
-title = "Developer Guide"
-desc = "Architecture, widget walkthrough, UI elements, services, and helpers."
-icon = "code"
-
-[[extra.features_section.features]]
-title = "pydoc API Reference"
-desc = "Live module docs generated directly from Python source."
-icon = "book"
 
 [extra.final_cta_section]
 title = "Build a Widget"

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import math
 import os
 import sys
@@ -73,6 +74,17 @@ DEFAULT_PALETTE = {
     "base05": "6352BF",
 }
 
+DARK_PALETTE = {
+    **DEFAULT_PALETTE,
+    "bg00": "393552", "bg01": "443F5E", "bg02": "4B4666",
+    "fg00": "FAF4ED", "fg01": "DFDAD9", "fg02": "FFFAF3",
+    "grey00": "6C668E", "grey01": "4B4666", "grey02": "9893A5",
+    "base01": "F28FAA", "base02": "9CCF91", "base03": "F4CA70",
+    "base04": "91BFFF", "base05": "C3AFF5",
+}
+
+PALETTE = DEFAULT_PALETTE
+
 
 def _hex_rgb(h: str) -> str:
     h = h.strip().lstrip("#")
@@ -80,7 +92,7 @@ def _hex_rgb(h: str) -> str:
 
 
 def _load_application_css(cfg: IslandConfig) -> None:
-    p = DEFAULT_PALETTE
+    p = PALETTE
     css_in = (ROOT / "src" / "style.css.in").read_text(encoding="utf-8")
     replacements = {
         "@bg00@": p["bg00"],
@@ -257,12 +269,12 @@ def _draw_backdrop_and_compose(
             cr.arc(bx + pw - pr, by + ph - pr, pr, 0.0, 0.5 * math.pi)
             cr.arc(bx + pr, by + ph - pr, pr, 0.5 * math.pi, math.pi)
             cr.close_path()
-            cr.set_source_rgba(1.0, 0.980, 0.953, 0.96)  # #FFFAF3 (bg01)
+            cr.set_source_rgba(*(int(PALETTE["bg01"][i:i + 2], 16) / 255 for i in (0, 2, 4)), 0.96)
             cr.fill_preserve()
-            cr.set_source_rgba(0.808, 0.792, 0.804, 1.0)  # #CECACD (grey02)
+            cr.set_source_rgba(*(int(PALETTE["grey02"][i:i + 2], 16) / 255 for i in (0, 2, 4)), 1.0)
             cr.set_line_width(1.5)
             cr.stroke()
-            cr.set_source_rgba(0.341, 0.322, 0.475, 1.0)  # #575279 (fg00)
+            cr.set_source_rgba(*(int(PALETTE["fg00"][i:i + 2], 16) / 255 for i in (0, 2, 4)), 1.0)
             cr.move_to(bx + px - ext.x_bearing, by + py - ext.y_bearing)
             cr.show_text(label)
             cr.restore()
@@ -717,7 +729,7 @@ def _render_services_calendar(cfg: IslandConfig, out_dir: Path, cal_dir: Path) -
         uid="e1",
         summary="Team Sync",
         calendar="work",
-        color="#408FF4",
+        color=f"#{PALETTE['base04']}",
         start=now,
         end=now + timedelta(hours=1),
         all_day=False,
@@ -729,7 +741,7 @@ def _render_services_calendar(cfg: IslandConfig, out_dir: Path, cal_dir: Path) -
         uid="e2",
         summary="Design Review",
         calendar="personal",
-        color="#4C9344",
+        color=f"#{PALETTE['base02']}",
         start=now + timedelta(hours=3),
         end=now + timedelta(hours=4),
         all_day=False,
@@ -741,7 +753,7 @@ def _render_services_calendar(cfg: IslandConfig, out_dir: Path, cal_dir: Path) -
         uid="e3",
         summary="Release Prep",
         calendar="work",
-        color="#408FF4",
+        color=f"#{PALETTE['base04']}",
         start=now + timedelta(days=2, hours=1),
         end=now + timedelta(days=2, hours=2),
         all_day=False,
@@ -765,7 +777,7 @@ def _render_services_calendar(cfg: IslandConfig, out_dir: Path, cal_dir: Path) -
             today: (ev1, ev2),
             today + timedelta(days=2): (ev3,),
         },
-        calendar_colors={"work": "#408FF4", "personal": "#4C9344"},
+        calendar_colors={"work": f"#{PALETTE['base04']}", "personal": f"#{PALETTE['base02']}"},
         directory_exists=True,
     )
 
@@ -827,7 +839,14 @@ def _render_services_calendar(cfg: IslandConfig, out_dir: Path, cal_dir: Path) -
 
 
 def main() -> int:
+    global PALETTE
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--theme", choices=("light", "dark"), default="light")
+    args = parser.parse_args()
+    PALETTE = DARK_PALETTE if args.theme == "dark" else DEFAULT_PALETTE
     out_dir = ROOT / "docs" / "static" / "images" / "showcase"
+    if args.theme == "dark":
+        out_dir /= "dark"
     with tempfile.TemporaryDirectory() as tmp:
         cal_dir = Path(tmp) / "cal"
         cal_dir.mkdir(parents=True, exist_ok=True)

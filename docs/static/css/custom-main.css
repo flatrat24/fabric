@@ -6,25 +6,25 @@
     --fi-bg01: #FFFAF3;
     --fi-bg02: #F2E9E1;
     --fi-fg00: #575279;
-    --fi-fg01: #9893A5;
+    --fi-fg01: #726D83;
     --fi-fg02: #393552;
     --fi-grey00: #DFDAD9;
     --fi-grey01: #F4EDE8;
     --fi-grey02: #CECACD;
     --fi-hover-gray: rgba(206, 202, 205, 0.42);
     --fi-base01: #A01A40;
-    --fi-base02: #4C9344;
+    --fi-base02: #397332;
     --fi-base03: #EFAE23;
-    --fi-base04: #408FF4;
+    --fi-base04: #236BC0;
     --fi-base05: #6352BF;
 
     --color-base-100: #FAF4ED;
     --color-base-200: #FFFAF3;
     --color-base-300: #F2E9E1;
     --color-base-content: #575279;
-    --color-primary: #408FF4;
+    --color-primary: #236BC0;
     --color-secondary: #6352BF;
-    --color-accent: #4C9344;
+    --color-accent: #397332;
     --color-neutral: #DFDAD9;
     --goyo-bg-from: #FAF4ED;
     --goyo-bg-to: #FAF4ED;
@@ -33,11 +33,11 @@
     --goyo-hero-to: #FAF4ED;
 }
 
-/* Dark mode flips bg and fg while keeping exact same accent colors */
+/* Lighter accents keep links and status text readable on dark surfaces. */
 [data-theme="goyo-dark"] {
     --fi-bg00: #393552;
     --fi-bg01: #443F5E;
-    --fi-bg02: #575279;
+    --fi-bg02: #4B4666;
     --fi-fg00: #FAF4ED;
     --fi-fg01: #DFDAD9;
     --fi-fg02: #FFFAF3;
@@ -45,24 +45,27 @@
     --fi-grey01: #4B4666;
     --fi-grey02: #9893A5;
     --fi-hover-gray: rgba(206, 202, 205, 0.22);
-    --fi-base01: #A01A40;
-    --fi-base02: #4C9344;
-    --fi-base03: #EFAE23;
-    --fi-base04: #408FF4;
-    --fi-base05: #6352BF;
+    --fi-base01: #F28FAA;
+    --fi-base02: #9CCF91;
+    --fi-base03: #F4CA70;
+    --fi-base04: #91BFFF;
+    --fi-base05: #C3AFF5;
 
     --color-base-100: #393552;
     --color-base-200: #443F5E;
-    --color-base-300: #575279;
+    --color-base-300: #4B4666;
     --color-base-content: #FAF4ED;
-    --color-primary: #408FF4;
-    --color-secondary: #6352BF;
-    --color-accent: #4C9344;
+    --color-primary: #91BFFF;
+    --color-secondary: #C3AFF5;
+    --color-accent: #9CCF91;
+    --color-primary-content: #393552;
+    --color-secondary-content: #393552;
+    --color-accent-content: #393552;
     --color-neutral: #6C668E;
     --goyo-bg-from: #393552;
     --goyo-bg-to: #393552;
     --goyo-hero-from: #393552;
-    --goyo-hero-mid: #575279;
+    --goyo-hero-mid: #4B4666;
     --goyo-hero-to: #393552;
 }
 
@@ -149,10 +152,15 @@ footer {
     border: 3px solid var(--fi-grey02) !important;
     border-radius: 12px !important;
     box-shadow: none !important;
-    display: flex !important;
+    display: flex;
     flex-direction: column !important;
     align-items: stretch !important;
     gap: 0.2rem !important;
+}
+
+.dropdown:not(.dropdown-open, :focus-within) > .dropdown-content,
+.dropdown.dropdown-close > .dropdown-content {
+    display: none !important;
 }
 
 .dropdown-content.menu li {
@@ -592,10 +600,6 @@ pre code,
     background: transparent !important;
 }
 
-[data-theme="goyo-dark"] pre code span {
-    filter: brightness(1.45) saturate(1.1);
-}
-
 :not(pre) > code,
 [data-theme="goyo-dark"] :not(pre) > code,
 [data-theme="goyo-light"] :not(pre) > code {
@@ -743,4 +747,160 @@ main ol li::before,
 .py-20.md\:py-40 {
     padding-top: 3.25rem !important;
     padding-bottom: 3.25rem !important;
+}
+
+[data-theme="goyo-light"],
+[data-theme="goyo-light"] pre.giallo {
+    color-scheme: light !important;
+}
+
+[data-theme="goyo-dark"],
+[data-theme="goyo-dark"] pre.giallo {
+    color-scheme: dark !important;
+}
+
+.showcase-gallery {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+    max-width: 72rem;
+    margin: 0 auto;
+}
+
+.showcase-card {
+    display: flex;
+    flex-direction: column;
+    margin: 0 !important;
+    overflow: hidden;
+    background: var(--fi-bg01);
+    border: 3px solid var(--fi-grey00);
+    border-radius: 12px;
+}
+
+.showcase-image {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    padding: 1rem;
+    min-height: 14rem;
+}
+
+.showcase-card figcaption {
+    margin: 0;
+    padding: 0.85rem 1rem;
+    border-top: 2px solid var(--fi-grey00);
+    background: var(--fi-bg02);
+    color: var(--fi-fg02);
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-align: center;
+}
+
+/* Real labels avoid browser-dependent text on radio-input pseudo-elements. */
+.tabs:has(.install-tab-label) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.tabs input.tab {
+    position: absolute;
+    width: 1px;
+    height: 1px !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    opacity: 0;
+    clip-path: inset(50%);
+}
+
+.install-tab-label {
+    cursor: pointer;
+    padding: 0.45rem 0.9rem;
+    border: 3px solid var(--fi-grey00);
+    border-radius: 8px;
+    background: var(--fi-bg01);
+    color: var(--fi-fg00);
+    font-weight: 600;
+}
+
+.tab:checked + .install-tab-label {
+    border-color: var(--fi-base05);
+    color: var(--fi-fg02);
+}
+
+.tab:focus-visible + .install-tab-label,
+.fabric-copy-icon:focus-visible {
+    outline: 2px solid var(--fi-base05);
+    outline-offset: 3px;
+}
+
+.tabs .install-tab-content {
+    display: none;
+    order: 2;
+}
+
+.tabs .tab:checked + .install-tab-label + .install-tab-content {
+    display: block;
+}
+
+.code-copy-wrapper {
+    position: relative;
+    min-width: 0;
+}
+
+.code-copy-wrapper > pre {
+    margin: 0 !important;
+    padding-right: 3.5rem !important;
+    overflow-x: auto;
+}
+
+.code-copy-wrapper:has(> pre) {
+    margin: 1.5rem 0;
+}
+
+.install-tab-content .install-code-line {
+    padding-right: 3.5rem;
+}
+
+.fabric-copy-icon {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0.35rem;
+    background: var(--fi-bg01);
+    color: var(--fi-fg00);
+    border: 0;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.fabric-copy-icon svg {
+    width: 100%;
+    height: 100%;
+}
+
+.fabric-copy-icon:hover {
+    background: var(--fi-bg02);
+    color: var(--fi-fg02);
+}
+
+.copy-feedback {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+@media (max-width: 640px) {
+    .showcase-gallery {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
