@@ -246,68 +246,151 @@ def _surf_size(surf: cairo.ImageSurface) -> tuple[int, int]:
     )
 
 
-def _draw_backdrop_and_compose(
+def _rounded_rect_path(cr: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:
+    rad = max(0.0, min(r, w * 0.5, h * 0.5))
+    cr.new_path()
+    cr.arc(x + rad, y + rad, rad, math.pi, 1.5 * math.pi)
+    cr.arc(x + w - rad, y + rad, rad, 1.5 * math.pi, 2.0 * math.pi)
+    cr.arc(x + w - rad, y + h - rad, rad, 0.0, 0.5 * math.pi)
+    cr.arc(x + rad, y + h - rad, rad, 0.5 * math.pi, math.pi)
+    cr.close_path()
+
+
+_TILE_HDR_H = 30.0
+_TILE_INNER_PAD = 14.0
+
+
+def _tile_natural_size(surf: cairo.ImageSurface, label: str) -> tuple[int, int]:
+    sw, sh = _surf_size(surf)
+    min_lbl_w = max(140, len(label) * 8 + 44)
+    return (
+        max(sw + int(2 * _TILE_INNER_PAD), min_lbl_w),
+        int(_TILE_HDR_H + 2 * _TILE_INNER_PAD + sh),
+    )
+
+
+def _create_sample_artwork(path: Path, palette: dict[str, str]) -> Path:
+    """Create a crisp square geometric album cover PNG matching the active palette."""
+    sz = 160
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, sz, sz)
+    cr = cairo.Context(surf)
+    cr.set_source_rgba(*_hex_rgba_tuple(palette["base05"], 1.0))
+    cr.paint()
+
+    grad = cairo.LinearGradient(0, 0, sz, sz)
+    grad.add_color_stop_rgba(0.0, *_hex_rgba_tuple(palette["base04"], 0.92))
+    grad.add_color_stop_rgba(0.55, *_hex_rgba_tuple(palette["base05"], 0.92))
+    grad.add_color_stop_rgba(1.0, *_hex_rgba_tuple(palette["base01"], 0.92))
+    cr.set_source(grad)
+    cr.paint()
+
+    cr.set_source_rgba(*_hex_rgba_tuple(palette["base03"], 0.92))
+    cr.arc(sz * 0.64, sz * 0.36, 30.0, 0.0, 2.0 * math.pi)
+    cr.fill()
+
+    cr.set_source_rgba(*_hex_rgba_tuple(palette["bg00"], 0.32))
+    cr.arc(sz * 0.35, sz * 0.72, 48.0, 0.0, 2.0 * math.pi)
+    cr.fill()
+
+    cr.set_source_rgba(*_hex_rgba_tuple(palette["fg02"], 0.85))
+    cr.arc(sz * 0.5, sz * 0.5, 10.0, 0.0, 2.0 * math.pi)
+    cr.fill()
+
+    surf.write_to_png(str(path))
+    return path
+
+
+def _draw_tiled_showcase(
     out_path: Path,
-    items: list[tuple[str, cairo.ImageSurface, int, int]],
+    tiles: list[tuple[str, str, cairo.ImageSurface, int, int, int, int]],
     *,
-    width: int | None = None,
-    height: int | None = None,
-    pad: int = 8,
+    outer_pad: int = 16,
     scale: int = 2,
 ) -> None:
-    if width is None or height is None:
-        max_r = 0
-        max_b = 0
-        for _lbl, s, ix, iy in items:
-            sw, sh = _surf_size(s)
-            max_r = max(max_r, ix + sw)
-            max_b = max(max_b, iy + sh)
-        if width is None:
-            width = max(120, max_r + pad)
-        if height is None:
-            height = max(80, max_b + pad)
+    """Render titled widget tiles neatly grouped inside a shared rounded container.
 
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, width * scale, height * scale)
+    Each tuple in `tiles` is `(label, accent_token, surface, x, y, w, h)` where `(x, y)` is
+    relative to the interior origin `(outer_pad, outer_pad)`.
+    """
+    max_r = max(x + w for _lbl, _acc, _s, x, _y, w, _h in tiles)
+    max_b = max(y + h for _lbl, _acc, _s, _x, y, _w, h in tiles)
+    total_w = max(160, max_r + 2 * outer_pad)
+    total_h = max(100, max_b + 2 * outer_pad)
+
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, total_w * scale, total_h * scale)
     surf.set_device_scale(float(scale), float(scale))
     cr = cairo.Context(surf)
 
-    # Transparent canvas so widgets sit directly in the theme container without nested boxes
     cr.set_operator(cairo.OPERATOR_CLEAR)
     cr.paint()
     cr.set_operator(cairo.OPERATOR_OVER)
 
-    for label, item_surf, x, y in items:
-        if label:
-            cr.save()
-            cr.select_font_face("monospace", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-            cr.set_font_size(10.0)
-            ext = cr.text_extents(label)
-            px = 7.0
-            py = 3.0
-            pw = ext.width + 2.0 * px
-            ph = ext.height + 2.0 * py
-            bx = float(x)
-            by = float(y) - ph - 6.0
-            pr = 5.0
-            cr.new_path()
-            cr.arc(bx + pr, by + pr, pr, math.pi, 1.5 * math.pi)
-            cr.arc(bx + pw - pr, by + pr, pr, 1.5 * math.pi, 2.0 * math.pi)
-            cr.arc(bx + pw - pr, by + ph - pr, pr, 0.0, 0.5 * math.pi)
-            cr.arc(bx + pr, by + ph - pr, pr, 0.5 * math.pi, math.pi)
-            cr.close_path()
-            cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["bg01"], 0.96))
-            cr.fill_preserve()
-            cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["grey02"], 1.0))
-            cr.set_line_width(1.5)
-            cr.stroke()
-            cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["fg00"], 1.0))
-            cr.move_to(bx + px - ext.x_bearing, by + py - ext.y_bearing)
-            cr.show_text(label)
-            cr.restore()
+    # Shared outer showcase container matching Fabric Island panel geometry
+    cb = 2.0
+    _rounded_rect_path(cr, cb * 0.5, cb * 0.5, total_w - cb, total_h - cb, 16.0)
+    cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["bg02"], 1.0))
+    cr.fill_preserve()
+    cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["grey02"], 1.0))
+    cr.set_line_width(cb)
+    cr.stroke()
+
+    for label, accent_token, item_surf, tx, ty, tw, th in tiles:
+        x = float(outer_pad + tx)
+        y = float(outer_pad + ty)
+        w = float(tw)
+        h = float(th)
+
+        # Tile card surface + clip so header bar matches top rounded corners
         cr.save()
-        cr.set_source_surface(item_surf, float(x), float(y))
+        _rounded_rect_path(cr, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 12.0)
+        cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["bg01"], 1.0))
+        cr.fill()
+
+        _rounded_rect_path(cr, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 12.0)
+        cr.clip()
+
+        # Header band + divider
+        cr.rectangle(x, y, w, _TILE_HDR_H)
+        cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["bg00"], 0.92))
+        cr.fill()
+
+        cr.move_to(x, y + _TILE_HDR_H)
+        cr.line_to(x + w, y + _TILE_HDR_H)
+        cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["grey00"], 1.0))
+        cr.set_line_width(1.5)
+        cr.stroke()
+
+        # Accent indicator dot + crisp monospace tile label
+        dot_x = x + 13.0
+        dot_y = y + _TILE_HDR_H * 0.5
+        cr.arc(dot_x, dot_y, 4.0, 0.0, 2.0 * math.pi)
+        cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE.get(accent_token, _ACTIVE_PALETTE["base04"]), 1.0))
+        cr.fill()
+
+        cr.select_font_face("monospace", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(10.5)
+        ext = cr.text_extents(label)
+        cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["fg02"], 1.0))
+        tx_pos = dot_x + 10.0 - ext.x_bearing
+        ty_pos = dot_y - (ext.height * 0.5 + ext.y_bearing)
+        cr.move_to(tx_pos, ty_pos)
+        cr.show_text(label)
+
+        # Center 1-1 widget render inside tile content well
+        sw, sh = _surf_size(item_surf)
+        body_y = y + _TILE_HDR_H
+        body_h = max(1.0, h - _TILE_HDR_H)
+        sx = x + (w - sw) * 0.5
+        sy = body_y + (body_h - sh) * 0.5
+        cr.set_source_surface(item_surf, sx, sy)
         cr.paint()
         cr.restore()
+
+        # Crisp tile outline above content
+        _rounded_rect_path(cr, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 12.0)
+        cr.set_source_rgba(*_hex_rgba_tuple(_ACTIVE_PALETTE["grey00"], 1.0))
+        cr.set_line_width(2.0)
+        cr.stroke()
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     surf.write_to_png(str(out_path))
@@ -386,7 +469,7 @@ def _sample_notifications() -> list[NotificationRecord]:
     ]
 
 
-def _render_center_states(cfg: IslandConfig, out_dir: Path) -> None:
+def _render_center_states(cfg: IslandConfig, out_dir: Path, art_path: Path) -> None:
     niri = NiriIntegration(start_stream=False)
     scheduler = GLibTimerScheduler()
     coord = TabCoordinator()
@@ -410,31 +493,35 @@ def _render_center_states(cfg: IslandConfig, out_dir: Path) -> None:
         win.state.trigger_event("brightness", {"percentage": 78, "muted": False})
         surf_bri = _render_window_to_surface(win)
 
-        # 4. Music popup
-        mpd_st = MpdState(
-            active=True,
-            playback_status="Playing",
-            title="Midnight Drive",
-            artist="Solar Echoes",
-            length_us=242_000_000,
-            position_us=96_000_000,
-        )
-        stream = AudioOutputStream(
-            stream_id=12,
-            name="Music Player Daemon",
-            description="Midnight Drive",
-            application_id="mpd",
-            icon_name="mpd",
-            volume=72,
-            muted=False,
-            is_running=True,
-        )
-        win.state.close_popups()
-        assert win.music_popup_view is not None
-        win.music_popup_view.refresh(mpd_st, source_name="MPD", audio_stream=stream)
-        win.state.trigger_event("music", {"source": "mpd", "state": mpd_st})
-        win.music_popup_view.refresh(mpd_st, source_name="MPD", audio_stream=stream)
-        surf_music = _render_window_to_surface(win)
+        # 4. Music popup (fresh window so prior OSD state never suppresses it)
+        win_mus = DynamicIslandWindow(cfg, niri=niri, scheduler=scheduler, coordinator=TabCoordinator())
+        try:
+            mpd_st = MpdState(
+                active=True,
+                playback_status="Playing",
+                title="Midnight Drive",
+                artist="Solar Echoes",
+                artwork_path=str(art_path),
+                length_us=242_000_000,
+                position_us=96_000_000,
+            )
+            stream = AudioOutputStream(
+                stream_id=12,
+                name="Music Player Daemon",
+                description="Midnight Drive",
+                application_id="mpd",
+                icon_name="mpd",
+                volume=72,
+                muted=False,
+                is_running=True,
+            )
+            assert win_mus.music_popup_view is not None
+            win_mus.music_popup_view.refresh(mpd_st, source_name="MPD", audio_stream=stream)
+            win_mus.state.trigger_event("music", {"source": "mpd", "state": mpd_st})
+            win_mus.music_popup_view.refresh(mpd_st, source_name="MPD", audio_stream=stream)
+            surf_music = _render_window_to_surface(win_mus)
+        finally:
+            win_mus.shutdown()
 
         # 5. Notification popup
         recs = _sample_notifications()[:2]
@@ -443,32 +530,36 @@ def _render_center_states(cfg: IslandConfig, out_dir: Path) -> None:
             win.state.trigger_event("notification", {"record": r})
         surf_notif = _render_window_to_surface(win)
 
-        pad = 10
-        gap_x = 22
-        gap_y = 26
-        y0 = 32
-        # Left column: Compact, Volume + Brightness side-by-side, Music
-        w_cmp, h_cmp = _surf_size(surf_compact)
-        w_vol, h_vol = _surf_size(surf_vol)
-        w_bri, h_bri = _surf_size(surf_bri)
-        w_mus, h_mus = _surf_size(surf_music)
+        gap = 12
+        cmp_w, cmp_h = _tile_natural_size(surf_compact, "COMPACT")
+        vol_w, vol_h = _tile_natural_size(surf_vol, "VOLUME OSD")
+        bri_w, bri_h = _tile_natural_size(surf_bri, "BRIGHTNESS OSD")
+        mus_w, mus_h = _tile_natural_size(surf_music, "MUSIC POPUP")
+        not_w, not_h = _tile_natural_size(surf_notif, "NOTIFICATION POPUP")
 
-        y_osd = y0 + h_cmp + gap_y
-        x_bri = pad + w_vol + 16
-        y_mus = y_osd + max(h_vol, h_bri) + gap_y
-        left_w = max(w_cmp, w_vol + 16 + w_bri, w_mus)
-        x_right = pad + left_w + gap_x
+        left_col_w = max(cmp_w, vol_w + gap + bri_w, mus_w)
+        osd_pair_w = (left_col_w - gap) // 2
+        bri_col_w = left_col_w - gap - osd_pair_w
+        osd_h = max(vol_h, bri_h)
 
-        _draw_backdrop_and_compose(
+        left_total_h = cmp_h + gap + osd_h + gap + mus_h
+        right_h = max(not_h, left_total_h)
+        if left_total_h < right_h:
+            mus_h += right_h - left_total_h
+
+        y_osd = cmp_h + gap
+        y_mus = y_osd + osd_h + gap
+        x_right = left_col_w + gap
+
+        _draw_tiled_showcase(
             out_dir / "center-states.png",
             [
-                ("CENTER • COMPACT", surf_compact, pad, y0),
-                ("CENTER • VOLUME OSD", surf_vol, pad, y_osd),
-                ("CENTER • BRIGHTNESS OSD", surf_bri, x_bri, y_osd),
-                ("CENTER • MUSIC POPUP", surf_music, pad, y_mus),
-                ("CENTER • NOTIFICATION POPUP", surf_notif, x_right, y0),
+                ("CENTER • COMPACT", "base02", surf_compact, 0, 0, left_col_w, cmp_h),
+                ("VOLUME OSD", "base04", surf_vol, 0, y_osd, osd_pair_w, osd_h),
+                ("BRIGHTNESS OSD", "base03", surf_bri, osd_pair_w + gap, y_osd, bri_col_w, osd_h),
+                ("MUSIC POPUP", "base05", surf_music, 0, y_mus, left_col_w, mus_h),
+                ("NOTIFICATION POPUP", "base01", surf_notif, x_right, 0, not_w, right_h),
             ],
-            pad=pad,
         )
     finally:
         win.shutdown()
@@ -496,22 +587,23 @@ def _render_notifications(cfg: IslandConfig, out_dir: Path) -> None:
         mod_exp.refresh_from_service()
         surf_exp = _render_window_to_surface(win_exp)
 
-        pad = 10
-        w_prev, _h_prev = _surf_size(surf_prev)
-        _draw_backdrop_and_compose(
+        gap = 12
+        pw, ph = _tile_natural_size(surf_prev, "NOTIFICATIONS • PREVIEW")
+        ew, eh = _tile_natural_size(surf_exp, "NOTIFICATIONS • EXPANDED")
+        row_h = max(ph, eh)
+        _draw_tiled_showcase(
             out_dir / "notifications.png",
             [
-                ("NOTIFICATIONS • PREVIEW", surf_prev, pad, 32),
-                ("NOTIFICATIONS • EXPANDED", surf_exp, pad + w_prev + 22, 32),
+                ("NOTIFICATIONS • PREVIEW", "base04", surf_prev, 0, 0, pw, row_h),
+                ("NOTIFICATIONS • EXPANDED", "base05", surf_exp, pw + gap, 0, ew, row_h),
             ],
-            pad=pad,
         )
     finally:
         win_prev.shutdown()
         win_exp.shutdown()
 
 
-def _render_audio_visual(cfg: IslandConfig, out_dir: Path) -> None:
+def _render_audio_visual(cfg: IslandConfig, out_dir: Path, art_path: Path) -> None:
     niri = NiriIntegration(start_stream=False)
     niri._state = _sample_niri_state()
     scheduler = GLibTimerScheduler()
@@ -529,6 +621,7 @@ def _render_audio_visual(cfg: IslandConfig, out_dir: Path) -> None:
         playback_status="Playing",
         title="Tutorial Stream",
         artist="Audio Demo",
+        artwork_path=str(art_path),
         length_us=310_000_000,
         position_us=112_000_000,
         can_go_previous=True,
@@ -548,7 +641,7 @@ def _render_audio_visual(cfg: IslandConfig, out_dir: Path) -> None:
     )
 
     disp_outputs = (
-        DisplayOutputInfo(name="eDP-1", make="BOE", model="Panel", width=2880, height=1920, refresh_hz=120.0, scale=2.0, is_focused=True),
+        DisplayOutputInfo(name="eDP-1", make="BOE", model="Panel", width=2880, height=1920, refresh_hz=120.0, scale=2.0, vrr_enabled=True, is_focused=True),
         DisplayOutputInfo(name="DP-1", make="Dell", model="U2723QE", width=3840, height=2160, refresh_hz=60.0, scale=1.5, is_focused=False),
     )
 
@@ -649,15 +742,16 @@ def _render_audio_visual(cfg: IslandConfig, out_dir: Path) -> None:
         _populate_av(mod_exp)
         surf_exp = _render_window_to_surface(win_exp)
 
-        pad = 10
-        w_prev, _h_prev = _surf_size(surf_prev)
-        _draw_backdrop_and_compose(
+        gap = 12
+        pw, ph = _tile_natural_size(surf_prev, "AUDIO/VISUAL • PREVIEW")
+        ew, eh = _tile_natural_size(surf_exp, "AUDIO/VISUAL • EXPANDED")
+        row_h = max(ph, eh)
+        _draw_tiled_showcase(
             out_dir / "audio-visual.png",
             [
-                ("AUDIO/VISUAL • PREVIEW", surf_prev, pad, 32),
-                ("AUDIO/VISUAL • EXPANDED", surf_exp, pad + w_prev + 22, 32),
+                ("AUDIO/VISUAL • PREVIEW", "base04", surf_prev, 0, 0, pw, row_h),
+                ("AUDIO/VISUAL • EXPANDED", "base05", surf_exp, pw + gap, 0, ew, row_h),
             ],
-            pad=pad,
         )
     finally:
         win_prev.shutdown()
@@ -688,15 +782,16 @@ def _render_columns_workspaces(cfg: IslandConfig, out_dir: Path) -> None:
             ws_mod.view._show_workspace_flyout(1)
         surf_ws = _render_window_to_surface(ws_win)
 
-        pad = 10
-        w_col, _h_col = _surf_size(surf_col)
-        _draw_backdrop_and_compose(
+        gap = 12
+        cw, ch = _tile_natural_size(surf_col, "COLUMNS • HOVER PREVIEW")
+        ww, wh = _tile_natural_size(surf_ws, "WORKSPACES • FLYOUT")
+        row_h = max(ch, wh)
+        _draw_tiled_showcase(
             out_dir / "columns-workspaces.png",
             [
-                ("COLUMNS • HOVER PREVIEW", surf_col, pad, 32),
-                ("WORKSPACES • FLYOUT", surf_ws, pad + w_col + 22, 32),
+                ("COLUMNS • HOVER PREVIEW", "base04", surf_col, 0, 0, cw, row_h),
+                ("WORKSPACES • FLYOUT", "base02", surf_ws, cw + gap, 0, ww, row_h),
             ],
-            pad=pad,
         )
     finally:
         col_win.shutdown()
@@ -845,22 +940,25 @@ def _render_services_calendar(cfg: IslandConfig, out_dir: Path, cal_dir: Path) -
         cal_exp_mod._on_calendar_changed(cal_snap)
         surf_cal_exp = _render_window_to_surface(cal_exp_win)
 
-        pad = 10
-        w_sp, h_sp = _surf_size(surf_svc_prev)
-        w_se, _h_se = _surf_size(surf_svc_exp)
-        _w_cp, h_cp = _surf_size(surf_cal_prev)
-        x_cal = pad + max(w_sp, w_se) + 22
-        y_svc_exp = 32 + h_sp + 26
-        y_cal_exp = 32 + h_cp + 26
-        _draw_backdrop_and_compose(
+        gap = 12
+        sp_w, sp_h = _tile_natural_size(surf_svc_prev, "SERVICES • PREVIEW")
+        se_w, se_h = _tile_natural_size(surf_svc_exp, "SERVICES • EXPANDED")
+        cp_w, cp_h = _tile_natural_size(surf_cal_prev, "CALENDAR • PREVIEW")
+        ce_w, ce_h = _tile_natural_size(surf_cal_exp, "CALENDAR • EXPANDED")
+
+        col1_w = max(sp_w, se_w)
+        col2_w = max(cp_w, ce_w)
+        row1_h = max(sp_h, cp_h)
+        row2_h = max(se_h, ce_h)
+
+        _draw_tiled_showcase(
             out_dir / "services-calendar.png",
             [
-                ("SERVICES • PREVIEW", surf_svc_prev, pad, 32),
-                ("SERVICES • EXPANDED", surf_svc_exp, pad, y_svc_exp),
-                ("CALENDAR • PREVIEW", surf_cal_prev, x_cal, 32),
-                ("CALENDAR • EXPANDED", surf_cal_exp, x_cal, y_cal_exp),
+                ("SERVICES • PREVIEW", "base04", surf_svc_prev, 0, 0, col1_w, row1_h),
+                ("CALENDAR • PREVIEW", "base02", surf_cal_prev, col1_w + gap, 0, col2_w, row1_h),
+                ("SERVICES • EXPANDED", "base05", surf_svc_exp, 0, row1_h + gap, col1_w, row2_h),
+                ("CALENDAR • EXPANDED", "base03", surf_cal_exp, col1_w + gap, row1_h + gap, col2_w, row2_h),
             ],
-            pad=pad,
         )
     finally:
         svc_prev_win.shutdown()
@@ -879,11 +977,12 @@ def main() -> int:
         cal_dir = Path(tmp) / "cal"
         cal_dir.mkdir(parents=True, exist_ok=True)
         for name, palette, out_dir in variants:
+            art_path = _create_sample_artwork(Path(tmp) / f"cover-{name}.png", palette)
             cfg = _make_config(cal_dir, palette)
             _load_application_css(cfg, palette)
-            _render_center_states(cfg, out_dir)
+            _render_center_states(cfg, out_dir, art_path)
             _render_notifications(cfg, out_dir)
-            _render_audio_visual(cfg, out_dir)
+            _render_audio_visual(cfg, out_dir, art_path)
             _render_columns_workspaces(cfg, out_dir)
             _render_services_calendar(cfg, out_dir, cal_dir)
             print(f"Rendered {name} showcase PNGs to {out_dir}")
