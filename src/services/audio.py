@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -327,11 +328,22 @@ class PactlAudioBackend:
         self._thread: threading.Thread | None = None
         self._stop = False
         self._stop_event = threading.Event()
+        self._idle_lock = threading.RLock()
         self._speaker_idle_id: int | None = None
+        self._speaker_pending = False
+        self._speaker_gen = 0
         self._streams_idle_id: int | None = None
+        self._streams_pending = False
+        self._streams_gen = 0
 
         if start_stream and self._pactl is not None:
             self._start_subscribe()
+
+    @staticmethod
+    def _pactl_env() -> dict[str, str]:
+        env = dict(os.environ)
+        env["LC_ALL"] = "C"
+        return env
 
     @property
     def available(self) -> bool:
@@ -361,6 +373,7 @@ class PactlAudioBackend:
                 [self._pactl, *args],
                 capture_output=True,
                 text=True,
+                env=self._pactl_env(),
                 timeout=timeout,
                 check=False,
             )
@@ -442,6 +455,7 @@ class PactlAudioBackend:
                     [self._pactl, "subscribe"],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
+                    env=self._pactl_env(),
                     text=True,
                     bufsize=1,
                 )
@@ -455,6 +469,7 @@ class PactlAudioBackend:
                             backoff_s = 0.5
                             if had_failure:
                                 had_failure = False
+                                self._schedule_speaker_notify()
                                 self._schedule_streams_notify()
                         lower = line.lower()
                         if " on sink " in lower or " on server " in lower:
@@ -489,12 +504,20 @@ class PactlAudioBackend:
             backoff_s = min(5.0, backoff_s * 2.0)
 
     def _schedule_speaker_notify(self) -> None:
-        if self._stop or not self._speaker_subs or self._speaker_idle_id is not None:
-            return
-        self._speaker_idle_id = GLib.idle_add(self._emit_speaker_notify)
+        with self._idle_lock:
+            if self._stop or not self._speaker_subs or self._speaker_pending:
+                return
+            self._speaker_pending = True
+            self._speaker_gen += 1
+            gen = self._speaker_gen
+            sid = GLib.idle_add(self._emit_speaker_notify, gen)
+            if self._speaker_pending and self._speaker_gen == gen:
+                self._speaker_idle_id = sid
 
-    def _emit_speaker_notify(self) -> bool:
-        self._speaker_idle_id = None
+    def _emit_speaker_notify(self, _gen: int | None = None) -> bool:
+        with self._idle_lock:
+            self._speaker_pending = False
+            self._speaker_idle_id = None
         if self._stop:
             return False
         st = self.get_speaker_state()
@@ -508,12 +531,20 @@ class PactlAudioBackend:
         return False
 
     def _schedule_streams_notify(self) -> None:
-        if self._stop or not self._stream_subs or self._streams_idle_id is not None:
-            return
-        self._streams_idle_id = GLib.idle_add(self._emit_streams_notify)
+        with self._idle_lock:
+            if self._stop or not self._stream_subs or self._streams_pending:
+                return
+            self._streams_pending = True
+            self._streams_gen += 1
+            gen = self._streams_gen
+            sid = GLib.idle_add(self._emit_streams_notify, gen)
+            if self._streams_pending and self._streams_gen == gen:
+                self._streams_idle_id = sid
 
-    def _emit_streams_notify(self) -> bool:
-        self._streams_idle_id = None
+    def _emit_streams_notify(self, _gen: int | None = None) -> bool:
+        with self._idle_lock:
+            self._streams_pending = False
+            self._streams_idle_id = None
         if self._stop:
             return False
         for cb in list(self._stream_subs.values()):
@@ -527,14 +558,18 @@ class PactlAudioBackend:
         """Stop `pactl subscribe` background watcher cleanly."""
         self._stop = True
         self._stop_event.set()
-        for attr in ("_speaker_idle_id", "_streams_idle_id"):
-            sid = getattr(self, attr)
+        with self._idle_lock:
+            idle_ids = (self._speaker_idle_id, self._streams_idle_id)
+            self._speaker_idle_id = None
+            self._speaker_pending = False
+            self._streams_idle_id = None
+            self._streams_pending = False
+        for sid in idle_ids:
             if sid is not None:
                 try:
                     GLib.source_remove(sid)
                 except Exception:
                     pass
-                setattr(self, attr, None)
         proc = self._proc
         self._proc = None
         if proc is not None:

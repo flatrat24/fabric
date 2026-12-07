@@ -471,6 +471,30 @@ class ProviderTests(unittest.TestCase):
             self.assertGreaterEqual(attempts, 2)
         backend.shutdown()
 
+    def test_pactl_speaker_notify_never_wedges_when_idle_fires_before_return(self):
+        from unittest.mock import patch
+
+        backend = PactlAudioBackend(start_stream=False)
+        backend._pactl = "/usr/bin/pactl"
+        volumes = [(20, False), (22, False), (24, True)]
+        received: list[tuple[int, bool]] = []
+        backend.subscribe_speaker(lambda pct, muted: received.append((pct, muted)))
+        backend.get_speaker_state = lambda: volumes.pop(0)  # type: ignore[method-assign]
+
+        def immediate_idle_add(fn, *args):
+            fn(*args)
+            return 999
+
+        with patch("src.services.audio.GLib.idle_add", side_effect=immediate_idle_add):
+            backend._schedule_speaker_notify()
+            backend._schedule_speaker_notify()
+            backend._schedule_speaker_notify()
+
+        self.assertEqual(received, [(20, False), (22, False), (24, True)])
+        self.assertIsNone(backend._speaker_idle_id)
+        self.assertFalse(backend._speaker_pending)
+        backend.shutdown()
+
     def test_battery_sysfs_and_desktop_missing_battery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
