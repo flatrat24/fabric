@@ -3,3 +3,7 @@ result-*
 __pycache__/
 *.py[cod]
 .pytest_cache/
+docs/public/
+docs/themes/
+docs/static/pydoc/
+docs/content/developers/api/

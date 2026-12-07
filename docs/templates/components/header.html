@@ -1,0 +1,31 @@
+{% component header(config, lang, page, section) %}
+<div class="navbar fixed top-0 left-0 right-0 z-50 h-16">
+    <!-- Mobile hamburger -->
+    <div class="flex-none lg:hidden">
+        <label for="my-drawer-2" class="btn btn-square btn-ghost">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" class="inline-block w-5 h-5 stroke-current"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>
+        </label>
+    </div>
+    <!-- Brand Icon (dynamic theme colors) + Title -->
+    <div class="flex-1">
+        <a href="{{ get_url(path="/", lang=lang) }}" class="fabric-brand-link inline-flex items-center gap-3 px-2 py-1 rounded-lg">
+            <svg class="fabric-brand-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="34" height="34" aria-hidden="true">
+                <rect x="6" y="6" width="52" height="52" rx="14" style="fill: var(--fi-bg01); stroke: var(--fi-base05);" stroke-width="3.5"/>
+                <circle cx="17" cy="18" r="3.2" style="fill: var(--fi-base02);"/>
+                <rect x="24" y="15.75" width="24" height="4.5" rx="2.25" style="fill: var(--fi-grey00);"/>
+                <rect x="13.5" y="25.5" width="37" height="2.2" rx="1.1" style="fill: var(--fi-grey00);"/>
+                <rect x="13.5" y="32" width="37" height="5.5" rx="2.75" style="fill: var(--fi-grey00);"/>
+                <rect x="13.5" y="32" width="23" height="5.5" rx="2.75" style="fill: var(--fi-base04);"/>
+                <circle cx="36.5" cy="34.75" r="4.2" style="fill: var(--fi-fg00);"/>
+                <rect x="13.5" y="42.5" width="17" height="8" rx="3.2" style="fill: var(--fi-base03);"/>
+                <rect x="33.5" y="42.5" width="17" height="8" rx="3.2" style="fill: var(--fi-bg02); stroke: var(--fi-base01);" stroke-width="2.2"/>
+            </svg>
+            <span class="fabric-brand-title">fabric-island</span>
+        </a>
+    </div>
+    <!-- Desktop Menu -->
+    <div class="flex-none hidden lg:flex">
+        {{< menu config={config} lang={lang} page={page} section={section} />}}
+    </div>
+</div>
+{% endcomponent %}

@@ -41,6 +41,22 @@
         "type": "github"
       }
     },
+    "goyo": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795098799,
+        "narHash": "sha256-fwb3XcRsR1naVJYhgjlGv8BM0iv896ELL+3O6CbteME=",
+        "owner": "hahwul",
+        "repo": "goyo",
+        "rev": "53b32186fe6035c6adceea13f96abe1f02453eb8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "hahwul",
+        "repo": "goyo",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1795911899,
@@ -61,6 +77,7 @@
       "inputs": {
         "fabric": "fabric",
         "flake-utils": "flake-utils",
+        "goyo": "goyo",
         "nixpkgs": "nixpkgs",
         "systems": "systems_2"
       }

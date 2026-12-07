@@ -1,0 +1,302 @@
+{% set config_file = load_data(path="/config.toml", format="toml", required=false) %}
+{% if not config_file %}
+    {% set config_file = load_data(path="/config.yaml", format="yaml", required=false) %}
+{% endif %}
+{% if not config_file %}
+    {% set config_file = load_data(path="/config.yml", format="yaml", required=false) %}
+{% endif %}
+
+<!DOCTYPE html>
+{{< html_tag config={config} lang={lang} />}}
+<head>
+    {% if page is defined %}
+        {{< head config={config} page={page} section={false} current_url={current_url | default(value=config.base_url)} config_file={config_file} lang={lang} />}}
+    {% elif section is defined %}
+        {{< head config={config} page={false} section={section} current_url={current_url | default(value=config.base_url)} config_file={config_file} lang={lang} />}}
+    {% else %}
+        {{< head config={config} page={false} section={false} current_url={current_url | default(value=config.base_url)} config_file={config_file} lang={lang} />}}
+    {% endif %}
+    <link id="giallo-light-css" rel="stylesheet" href="{{ get_url(path='giallo-light.css') | safe }}" />
+    <link id="giallo-dark-css" rel="stylesheet" href="{{ get_url(path='giallo-dark.css') | safe }}" disabled />
+    <script>
+      (function () {
+        function syncSyntaxTheme() {
+          var isDark = document.documentElement.getAttribute('data-theme') === 'goyo-dark';
+          var lightLink = document.getElementById('giallo-light-css');
+          var darkLink = document.getElementById('giallo-dark-css');
+          if (lightLink) lightLink.disabled = isDark;
+          if (darkLink) darkLink.disabled = !isDark;
+        }
+        syncSyntaxTheme();
+        new MutationObserver(syncSyntaxTheme).observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['data-theme'],
+        });
+      })();
+    </script>
+    {% block extra_head %}{% endblock extra_head %}
+</head>
+<body>
+    {{< search config={config} />}}
+
+    <div class="drawer lg:drawer-open">
+        <input id="my-drawer-2" type="checkbox" class="drawer-toggle" />
+        <div class="drawer-content flex flex-col pt-16">
+            {% if page is defined %}
+            {{< header config={config} lang={lang} page={page} section={false} />}}
+            {% elif section is defined %}
+            {{< header config={config} lang={lang} page={false} section={section} />}}
+            {% else %}
+            {{< header config={config} lang={lang} page={false} section={false} />}}
+            {% endif %}
+
+            {% set lang_root_path = "/" ~ lang ~ "/" %}
+            {% if config.extra.sidebar is defined %}
+                {% set disable_root_sidebar_hide = config.extra.sidebar.disable_root_hide | default(value=config.extra.disable_root_sidebar_hide | default(value=false)) %}
+            {% else %}
+                {% set disable_root_sidebar_hide = config.extra.disable_root_sidebar_hide | default(value=false) %}
+            {% endif %}
+            {% if section is defined and (section.path == "/" or section.path == lang_root_path) and not disable_root_sidebar_hide %}
+            <div class="w-full">
+                <main class="prose w-full mx-auto">
+            {% else %}
+            <div class="p-8 w-full flex justify-center">
+                <div class="w-full max-w-7xl lg:grid lg:grid-cols-[1fr_250px] lg:gap-8">
+                    <main class="prose w-full">
+            {% endif %}
+                        {% block content %}{% endblock content %}
+
+                        {{< comments config={config} />}}
+
+                        <nav class="mt-12 pt-8 border-t border-gray-500/15">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div class="prev-nav-item">
+                                    {% block prev_link %}{% endblock prev_link %}
+                                </div>
+                                <div class="next-nav-item">
+                                    {% block next_link %}{% endblock next_link %}
+                                </div>
+                            </div>
+                        </nav>
+                    </main>
+            {% if not (section is defined and (section.path == "/" or section.path == lang_root_path) and not disable_root_sidebar_hide) %}
+
+                    {% if page is defined %}
+                        {{< toc page={page} lang={lang} config={config} config_file={config_file} />}}
+                    {% endif %}
+                    {% if section is defined %}
+                        {{< toc page={section} lang={lang} config={config} config_file={config_file} />}}
+                    {% endif %}
+                </div>
+            </div>
+            {% else %}
+            </div>
+            {% endif %}
+
+            <script>
+              {% if config.extra.theme is defined %}
+                  {% set js_theme_colorset = config.extra.theme.colorset | default(value=config.extra.default_colorset | default(value='dark')) %}
+                  {% set js_common_brightness = config.extra.theme.brightness | default(value=config.extra.brightness | default(value='normal')) %}
+                  {% set js_dark_brightness = config.extra.theme.dark_brightness | default(value=js_common_brightness) %}
+                  {% set js_light_brightness = config.extra.theme.light_brightness | default(value=js_common_brightness) %}
+              {% else %}
+                  {% set js_theme_colorset = config.extra.default_colorset | default(value='dark') %}
+                  {% set js_common_brightness = config.extra.brightness | default(value='normal') %}
+                  {% set js_dark_brightness = js_common_brightness %}
+                  {% set js_light_brightness = js_common_brightness %}
+              {% endif %}
+              window.defaultColorset = "{{ js_theme_colorset }}";
+              window.darkBrightness = "{{ js_dark_brightness }}";
+              window.lightBrightness = "{{ js_light_brightness }}";
+              window.themeMap = {
+                  "dark": (window.themeConfig && window.themeConfig.darkTheme) || "goyo-dark",
+                  "light": (window.themeConfig && window.themeConfig.lightTheme) || "goyo-light"
+              };
+              window.fallbackTheme = window.themeMap[window.defaultColorset] || (window.themeConfig && window.themeConfig.darkTheme) || "goyo-dark";
+
+              var mermaidQueue = Promise.resolve();
+
+              window.initMermaid = function() {
+                if (typeof mermaid !== 'undefined') {
+                  var renderMermaid = async function() {
+                    var isDark = document.documentElement.getAttribute('data-theme') === window.themeMap["dark"];
+                    var vars = isDark ? {
+                      background: "#443F5E",
+                      primaryColor: "#575279",
+                      primaryTextColor: "#FFFAF3",
+                      primaryBorderColor: "#9893A5",
+                      secondaryColor: "#393552",
+                      secondaryTextColor: "#FAF4ED",
+                      secondaryBorderColor: "#6C668E",
+                      tertiaryColor: "#443F5E",
+                      tertiaryTextColor: "#FAF4ED",
+                      tertiaryBorderColor: "#7DD1F7",
+                      lineColor: "#DFDAD9",
+                      textColor: "#FAF4ED",
+                      mainBkg: "#575279",
+                      nodeBorder: "#9893A5",
+                      clusterBkg: "#393552",
+                      clusterBorder: "#6C668E",
+                      edgeLabelBackground: "#443F5E",
+                      titleColor: "#FFFAF3",
+                      fontFamily: "monospace, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+                    } : {
+                      background: "#FFFAF3",
+                      primaryColor: "#F2E9E1",
+                      primaryTextColor: "#393552",
+                      primaryBorderColor: "#CECACD",
+                      secondaryColor: "#FAF4ED",
+                      secondaryTextColor: "#575279",
+                      secondaryBorderColor: "#DFDAD9",
+                      tertiaryColor: "#FFFAF3",
+                      tertiaryTextColor: "#575279",
+                      tertiaryBorderColor: "#408FF4",
+                      lineColor: "#575279",
+                      textColor: "#393552",
+                      mainBkg: "#F2E9E1",
+                      nodeBorder: "#CECACD",
+                      clusterBkg: "#FAF4ED",
+                      clusterBorder: "#DFDAD9",
+                      edgeLabelBackground: "#FFFAF3",
+                      titleColor: "#393552",
+                      fontFamily: "monospace, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+                    };
+
+                    mermaid.initialize({
+                      startOnLoad: false,
+                      theme: "base",
+                      themeVariables: vars
+                    });
+
+                    const mermaidElements = document.querySelectorAll('.mermaid');
+                    mermaidElements.forEach(function(el) {
+                      if (el.dataset.source === undefined) {
+                        el.dataset.source = el.textContent;
+                      } else {
+                        el.style.minHeight = el.offsetHeight + 'px';
+                        el.textContent = el.dataset.source;
+                        el.removeAttribute('data-processed');
+                      }
+                    });
+                    if (mermaidElements.length > 0) {
+                      try {
+                        await mermaid.run({ nodes: mermaidElements });
+                      } finally {
+                        mermaidElements.forEach(function(el) { el.style.minHeight = ''; });
+                      }
+                    }
+                  };
+                  var queueRender = function() {
+                    mermaidQueue = mermaidQueue.then(renderMermaid).catch(function(e) { console.error(e); });
+                  };
+
+                  if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', queueRender);
+                  } else {
+                    queueRender();
+                  }
+                }
+              };
+
+              if (typeof mermaid !== 'undefined') {
+                window.initMermaid();
+              }
+            </script>
+
+        </div>
+
+        {% set lang_root_path = "/" ~ lang ~ "/" %}
+        {% set sidebar_classes = "drawer-side pt-16 border-e border-gray-500/15 overflow-hidden" %}
+        {% if section is defined and (section.path == "/" or section.path == lang_root_path) and not disable_root_sidebar_hide %}
+            {% set sidebar_classes = sidebar_classes ~ " lg:hidden" %}
+        {% endif %}
+        <div id="sidebar" class="{{ sidebar_classes }}">
+            {% if page is defined %}
+                {{< sidebar config={config} lang={lang} current_path={current_path} section={false} config_file={config_file} page={page} />}}
+            {% elif section is defined %}
+                {{< sidebar config={config} lang={lang} current_path={current_path} section={section} config_file={config_file} page={false} />}}
+            {% else %}
+                {{< sidebar config={config} lang={lang} current_path={current_path} section={false} config_file={config_file} page={false} />}}
+            {% endif %}
+        </div>
+    </div>
+
+    {% block js_body %}
+        <script>
+            {% if config.extra.theme is defined %}
+                {% set configured_dark_theme = config.extra.theme.default_theme_dark | default(value='goyo-dark') %}
+                {% set configured_light_theme = config.extra.theme.default_theme_light | default(value='goyo-light') %}
+            {% else %}
+                {% set configured_dark_theme = 'goyo-dark' %}
+                {% set configured_light_theme = 'goyo-light' %}
+            {% endif %}
+            window.GOYO_CONFIG = {
+                ...window.GOYO_CONFIG,
+                defaultThemeDark: "{{ configured_dark_theme }}",
+                defaultThemeLight: "{{ configured_light_theme }}",
+            };
+        </script>
+        <script defer type="text/javascript" src="{{ get_url(path='goyo.js') | safe }}"></script>
+        {% if config.build_search_index %}
+        <script>
+            var searchLoaded = false;
+            var searchLoadCallbacks = [];
+
+            function loadSearchLibraries(callback) {
+                if (searchLoaded && typeof Fuse !== 'undefined' && window.searchIndex) {
+                    if (callback) callback();
+                    return;
+                }
+                if (callback) searchLoadCallbacks.push(callback);
+                if (searchLoaded) return;
+                searchLoaded = true;
+
+                var searchInput = document.getElementById('search');
+                if (searchInput) {
+                    searchInput.placeholder = 'Loading search...';
+                    searchInput.disabled = true;
+                }
+
+                var fuseScript = document.createElement('script');
+                fuseScript.src = '{{ get_url(path="fuse.min.js") | safe }}';
+                fuseScript.onload = function() {
+                    var searchIndexScript = document.createElement('script');
+                    searchIndexScript.src = '{{ get_url(path="search_index." ~ lang ~ ".js") | safe }}';
+                    searchIndexScript.onload = function() {
+                        if (searchInput) {
+                            searchInput.placeholder = 'Search documentation...';
+                            searchInput.disabled = false;
+                            searchInput.focus();
+                        }
+                        if (typeof initSearch === 'function') {
+                            initSearch();
+                        }
+                        searchLoadCallbacks.forEach(function(cb) { cb(); });
+                        searchLoadCallbacks = [];
+                    };
+                    document.body.appendChild(searchIndexScript);
+                };
+                document.body.appendChild(fuseScript);
+            }
+
+            document.addEventListener('DOMContentLoaded', function() {
+                var searchModal = document.getElementById('search-modal');
+                if (searchModal) {
+                    searchModal.addEventListener('change', function() {
+                        if (this.checked) {
+                            loadSearchLibraries();
+                        }
+                    });
+                }
+
+                document.addEventListener('keydown', function(e) {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+                        loadSearchLibraries();
+                    }
+                });
+            });
+        </script>
+        {% endif %}
+    {% endblock js_body %}
+</body>
+</html>
