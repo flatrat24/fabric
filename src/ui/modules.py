@@ -75,6 +75,7 @@ class AudioCardView(UICard):
         self._has_media = False
         self._last_artwork_path: str | None = None
         self._last_app_icon_key: str | None = None
+        self._art_size: int = AUDIO_ART_SIZE
 
         # Cover-clipped rounded art/icon container
         self.art_box = UIMediaImage(
@@ -199,6 +200,26 @@ class AudioCardView(UICard):
         self.title_label.set_max_width_chars(max_title_chars)
         self.subtitle_label.set_max_width_chars(max_title_chars + 2)
         self._sync_art_interactivity()
+        if self._show_media_controls and self.right_col is not None:
+            self.right_col.connect("size-allocate", self._on_right_col_size_allocate)
+            self._sync_art_square_size()
+
+    def _on_right_col_size_allocate(self, _widget, alloc: Gdk.Rectangle) -> None:
+        if alloc.height > 1:
+            self._sync_art_square_size(int(alloc.height))
+
+    def _sync_art_square_size(self, allocated_h: int | None = None) -> None:
+        if not self._show_media_controls or self.right_col is None:
+            return
+        if allocated_h is not None and allocated_h > 1:
+            nat_h = int(allocated_h)
+        else:
+            _min_h, nat_h = self.right_col.get_preferred_height()
+        target = max(AUDIO_ART_SIZE, min(112, int(round(nat_h))))
+        if target != self._art_size:
+            self._art_size = target
+            self.art_box.set_image_size(target, target)
+            self.art_button.set_size_request(target, target)
 
     def _sync_art_interactivity(self) -> None:
         ctx = self.art_button.get_style_context()
@@ -282,6 +303,11 @@ class AudioCardView(UICard):
         vol_tip = f"{audio_stream.volume}% (Muted)" if audio_stream.muted else f"{audio_stream.volume}%"
         self.vol_scale.set_tooltip_text(vol_tip)
 
+    @staticmethod
+    def _set_label_if_changed(lbl: UIText, text: str) -> None:
+        if (lbl.get_label() or "") != text:
+            lbl.set_label(text)
+
     def refresh_media(
         self,
         state: MprisState | MpdState,
@@ -294,10 +320,11 @@ class AudioCardView(UICard):
         self._sync_art_interactivity()
 
         if not has_media:
-            self.title_lbl.set_label("nothing playing")
-            self.subtitle_lbl.set_label("")
+            self._set_label_if_changed(self.title_lbl, "nothing playing")
+            self._set_label_if_changed(self.subtitle_lbl, "")
             self.subtitle_lbl.hide()
             self._update_visual_icon()
+            self._sync_art_square_size()
             if self.seek_slider is not None:
                 self.seek_slider.set_value(0.0)
                 self.seek_slider.set_interactive(False)
@@ -312,14 +339,15 @@ class AudioCardView(UICard):
             self._refresh_volume(audio_stream)
             return
 
-        self.title_lbl.set_label(state.title or "unknown track")
+        self._set_label_if_changed(self.title_lbl, state.title or "unknown track")
         if state.artist:
-            self.subtitle_lbl.set_label(state.artist)
+            self._set_label_if_changed(self.subtitle_lbl, state.artist)
             self.subtitle_lbl.show()
         else:
             self.subtitle_lbl.hide()
 
         self._update_visual_icon(artwork_path=state.artwork_path)
+        self._sync_art_square_size()
 
         if self.seek_slider is not None:
             frac = (state.position_us / state.length_us) if state.length_us > 0 else 0.0
@@ -356,13 +384,13 @@ class AudioCardView(UICard):
     def refresh_stream(self, stream: AudioOutputStream) -> None:
         self._has_media = True
         self._sync_art_interactivity()
-        self.title_lbl.set_label(stream.display_title)
+        self._set_label_if_changed(self.title_lbl, stream.display_title)
         app_txt = stream.display_app
         if app_txt:
-            self.subtitle_lbl.set_label(app_txt)
+            self._set_label_if_changed(self.subtitle_lbl, app_txt)
             self.subtitle_lbl.show()
         else:
-            self.subtitle_lbl.set_label("")
+            self._set_label_if_changed(self.subtitle_lbl, "")
             self.subtitle_lbl.hide()
         icon_key = stream.application_id or stream.name or stream.icon_name
         self._update_visual_icon(app_icon_key=icon_key or None)

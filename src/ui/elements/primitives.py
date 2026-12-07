@@ -143,6 +143,7 @@ class UIText(Label):
         self._unwrapped_layout: Pango.Layout | None = None
         self._unwrapped_width: int = 0
         self._last_alloc_w: int = -1
+        self._scroll_content_key: tuple[str, str] | None = None
 
         ctx = self.get_style_context()
         ctx.add_class("ui-text")
@@ -182,7 +183,21 @@ class UIText(Label):
         self._scroll_mode_override = cleaned if cleaned in _VALID_SCROLL_MODES else None
         self._on_scroll_policy_changed()
 
+    def _current_scroll_content_key(self) -> tuple[str, str]:
+        text = self.get_text() or ""
+        try:
+            ctx = self.get_pango_context()
+            fd = ctx.get_font_description() if ctx is not None else None
+            font_str = fd.to_string() if fd is not None else ""
+        except Exception:
+            font_str = ""
+        return (text, font_str)
+
     def _on_label_or_style_changed(self, *_args) -> None:
+        key = self._current_scroll_content_key()
+        if self._scroll_content_key == key:
+            return
+        self._scroll_content_key = key
         self._unwrapped_cache_key = None
         self._unwrapped_layout = None
         self._unwrapped_width = 0
@@ -191,11 +206,13 @@ class UIText(Label):
         self._reconcile_scroll_state()
 
     def _on_size_allocate_scroll(self, _w, alloc: Gdk.Rectangle) -> None:
-        if alloc.width != self._last_alloc_w:
+        if self._last_alloc_w < 0 or abs(alloc.width - self._last_alloc_w) > 2:
             self._last_alloc_w = alloc.width
             self._scroll_offset = 0.0
             self._scroll_pause_ticks = self._SCROLL_INITIAL_DWELL_TICKS
             self._reconcile_scroll_state()
+        else:
+            self._last_alloc_w = alloc.width
 
     def _on_scroll_policy_changed(self) -> None:
         self._scroll_offset = 0.0

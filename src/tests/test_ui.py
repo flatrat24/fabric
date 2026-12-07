@@ -1327,6 +1327,122 @@ class UiWidgetTests(unittest.TestCase):
         finally:
             niri.shutdown()
 
+    def test_av_square_art_marquee_display_specs_and_dropdown_resize(self):
+        Gtk = _require_gtk(self)
+
+        from src.config import IslandConfig
+        from src.services.audio import AudioOutputStream
+        from src.services.display import DisplaySnapshot, OutputInfo
+        from src.services.mpris import MprisState
+        from src.services.niri import NiriIntegration
+        from src.state import TabCoordinator
+        from src.ui.audio_visual_tab import AudioVisualModule
+        from src.ui.modules import AUDIO_ART_SIZE
+        from src.ui.shell import GLibTimerScheduler, IslandModuleWindow
+
+        class _StubMpris:
+            def __init__(self):
+                self.title = "Very Long Track Title That Scrolls Continuously Across Card"
+
+            def get_state(self):
+                return MprisState(
+                    has_player=True,
+                    player_name="spotify",
+                    playback_status="Playing",
+                    title=self.title,
+                    artist="Artist Name",
+                    length_us=2_000_000,
+                    position_us=500_000,
+                )
+
+            def refresh_position(self):
+                return self.get_state()
+
+        class _StubAudio:
+            def get_streams(self):
+                return (
+                    AudioOutputStream(1, "Firefox", "Stream", "firefox", "firefox", 60, False, True),
+                )
+
+            def get_all_streams(self):
+                return self.get_streams()
+
+            def refresh_active(self):
+                return self.get_streams()
+
+        cfg = IslandConfig(reduced_motion=False, transition_ms=200)
+        niri = NiriIntegration(start_stream=False)
+        mpris = _StubMpris()
+        av_mod = AudioVisualModule(mpris_service=mpris, audio_outputs_service=_StubAudio())
+        av_win = IslandModuleWindow(
+            module=av_mod,
+            config=cfg,
+            tab_config=cfg.audio_visual,
+            niri=niri,
+            scheduler=GLibTimerScheduler(),
+            coordinator=TabCoordinator(),
+        )
+        try:
+            assert av_mod.display_service is not None
+            av_mod.display_service.snapshot = lambda: DisplaySnapshot(  # type: ignore[method-assign]
+                outputs=(
+                    OutputInfo(
+                        name="eDP-1",
+                        make="BOE",
+                        model="Panel",
+                        width=2880,
+                        height=1920,
+                        refresh_hz=120.0,
+                        scale=2.0,
+                        vrr_enabled=True,
+                        is_focused=True,
+                    ),
+                ),
+                recording=False,
+                recording_path=None,
+                recording_elapsed_s=0,
+                recorder_available=True,
+            )
+            av_win.open_expanded_from_action()
+            while Gtk.events_pending():
+                Gtk.main_iteration()
+            av_win._sync_window_size()
+
+            # 1. Play Controls square art matches stacked right column height (> compact 46px)
+            card = av_mod.player_view.card
+            req_w, req_h = card.art_box.get_size_request()
+            self.assertEqual(req_w, req_h)
+            self.assertGreater(req_w, AUDIO_ART_SIZE)
+            self.assertIsNotNone(card.right_col)
+            assert card.right_col is not None
+            self.assertLessEqual(abs(req_h - card.right_col.get_preferred_height()[1]), 2)
+
+            # 2. Marquee keeps scroll offset across identical 1s refreshes and resets on real track change
+            card.title_lbl._scroll_offset = 42.0
+            av_mod.player_view.refresh(mpris.get_state(), audio_stream=None)
+            self.assertEqual(card.title_lbl._scroll_offset, 42.0)
+            mpris.title = "Completely Different Next Track"
+            av_mod.player_view.refresh(mpris.get_state(), audio_stream=None)
+            self.assertEqual(card.title_lbl._scroll_offset, 0.0)
+
+            # 3. Display card shows hardware subtitle and spec pills
+            disp_card = av_mod.visual_display_view.display_cards["eDP-1"]
+            self.assertEqual(disp_card.subtitle_label.get_text(), "BOE Panel")
+            self.assertGreaterEqual(len(disp_card.specs_row.get_children()), 4)
+
+            # 4. Dropdown toggle animates smoothly without requiring manual get_child_revealed mock
+            av_win._anim_from_expand_alt = None
+            av_win._anim_to_expand_alt = None
+            av_win._sync_window_size()
+            assert av_mod.audio_outputs_view is not None
+            av_mod.audio_outputs_view.toggle_collapsed()
+            self.assertIsNotNone(av_win._anim_from_expand_alt)
+            self.assertIsNotNone(av_win._anim_to_expand_alt)
+            self.assertGreater(av_win._anim_to_expand_alt, av_win._anim_from_expand_alt)
+        finally:
+            av_win.shutdown()
+            niri.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

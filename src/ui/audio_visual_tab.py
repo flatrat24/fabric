@@ -327,31 +327,61 @@ class _DisplayRecordingCard(UICard):
             ],
         )
 
-        spec = self._format_spec(out)
+        self.specs_row = Box(
+            name="display-specs-row",
+            orientation="h",
+            spacing=4,
+            h_align="start",
+            v_align="center",
+        )
+        self._populate_spec_pills(out)
+        self.card_divider = UIDivider(orientation="h", name="display-card-divider")
+
         pill = UIPill("ACTIVE", variant="online") if out.is_focused else None
         super().__init__(
             variant="info",
             orientation="v",
             title=out.name,
-            subtitle=spec,
+            subtitle=self._format_hardware_subtitle(out),
             pill=pill,
-            body=[self.rec_row],
-            spacing=4,
+            body=[self.specs_row, self.card_divider, self.rec_row],
+            spacing=6,
             style_classes=["display-info-card"],
         )
         self.subtitle_label.show()
 
     @staticmethod
-    def _format_spec(out: OutputInfo) -> str:
-        res = f"{out.width}×{out.height}" if out.width and out.height else "unknown"
-        hz = f" @ {out.refresh_hz:.1f}Hz" if out.refresh_hz > 0 else ""
-        scale = f" • {out.scale:g}x" if out.scale else ""
-        vrr = " • VRR" if out.vrr_enabled else ""
-        return f"{res}{hz}{scale}{vrr}"
+    def _format_hardware_subtitle(out: OutputInfo) -> str:
+        hw = f"{out.make} {out.model}".strip()
+        if hw:
+            return hw
+        return "primary display output" if out.is_focused else "wayland display output"
+
+    def _populate_spec_pills(self, out: OutputInfo) -> None:
+        clear_container(self.specs_row)
+        chips: list[tuple[str, str]] = []
+        if out.width and out.height:
+            chips.append((f"{out.width}×{out.height}", "unknown"))
+        if out.refresh_hz > 0:
+            hz_str = f"{out.refresh_hz:.0f} Hz" if abs(out.refresh_hz - round(out.refresh_hz)) < 0.05 else f"{out.refresh_hz:.1f} Hz"
+            chips.append((hz_str, "unknown"))
+        if out.scale:
+            chips.append((f"{out.scale:g}×", "unknown"))
+        if out.vrr_enabled:
+            chips.append(("VRR", "active"))
+        if out.transform and out.transform != "Normal":
+            chips.append((out.transform, "unknown"))
+        if not chips:
+            chips.append(("auto mode", "unknown"))
+        for text, variant in chips:
+            self.specs_row.add(UIPill(text, variant=variant))
+        self.specs_row.show_all()
 
     def update_output(self, out: OutputInfo) -> None:
         self.title_label.set_label(out.name)
-        self.subtitle_label.set_label(self._format_spec(out))
+        self.subtitle_label.set_label(self._format_hardware_subtitle(out))
+        self.subtitle_label.show()
+        self._populate_spec_pills(out)
         clear_container(self.pill_slot)
         if out.is_focused:
             self.pill_slot.add(UIPill("ACTIVE", variant="online"))
@@ -429,7 +459,7 @@ class _DisplayRecordingCard(UICard):
                 self.status_lbl.set_label("wl-screenrec unavailable")
                 self.status_lbl.set_tooltip_text(None)
             else:
-                self.status_lbl.set_label("idle")
+                self.status_lbl.set_label("ready to record")
                 self.status_lbl.set_tooltip_text(None)
 
 
@@ -752,6 +782,7 @@ class AudioVisualModule(EdgeWidgetModule):
                 self.visual_display_view,
             ],
         )
+        self.sections_box.set_size_request(inner_w, -1)
         self.sync_sections()
         return self.sections_box
 
@@ -952,7 +983,6 @@ class AudioVisualModule(EdgeWidgetModule):
         )
 
     def _on_section_collapsed_changed(self) -> None:
-        self.sync_sections()
         if self._ctx is not None:
             self._ctx.schedule_size_sync()
 
@@ -1037,6 +1067,8 @@ class AudioVisualModule(EdgeWidgetModule):
             return
         cfg = self._ctx.config
         inner_w = max(240, safe_max_w - 2 * (cfg.expanded_shell_padding_x + cfg.border_width))
+        if self.sections_box is not None:
+            self.sections_box.set_size_request(inner_w, -1)
         self.audio_outputs_view.set_max_width(inner_w)
         if self.player_view is not None:
             self.player_view.card._max_width = inner_w

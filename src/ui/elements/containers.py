@@ -262,6 +262,7 @@ class UICard(Box):
         for widget in body:
             self.body_box.add(widget)
 
+        self.right_col: Box | None = None
         self._build_layout(spacing=default_spacing if spacing is None else spacing)
         if self._fixed_width is not None:
             self.set_size_request(self._fixed_width, -1)
@@ -324,6 +325,7 @@ class UICard(Box):
                 h_expand=True,
                 children=[header_row, self.body_box],
             )
+            self.right_col = right_col
             content_children: list[Gtk.Widget] = []
             if self._accent_bar is not None:
                 content_children.append(self._accent_bar)
@@ -337,12 +339,18 @@ class UICard(Box):
                 children=content_children,
             )
         else:
+            title_col = Box(
+                orientation="v",
+                spacing=1,
+                h_expand=True,
+                children=[self.title_label, self.subtitle_label],
+            )
             top_row = Box(
                 orientation="h",
                 spacing=6,
                 v_align="center",
                 h_expand=True,
-                children=[self.leading_slot, self.title_label, self.pill_slot, self.actions_box],
+                children=[self.leading_slot, title_col, self.pill_slot, self.actions_box],
             )
             main_col = Box(
                 orientation="v",
@@ -559,12 +567,70 @@ class UIDropdownList(Box):
         self.header_event_box.connect("enter-notify-event", self._on_header_enter)
         self.header_event_box.connect("leave-notify-event", self._on_header_leave)
 
+        self._transition_ms: int = 180
         self._body_widget.set_no_show_all(True)
+        self.body_revealer = Gtk.Revealer()
+        self.body_revealer.set_transition_type(
+            Gtk.RevealerTransitionType.SLIDE_RIGHT
+            if self._dropdown_orientation == "h"
+            else Gtk.RevealerTransitionType.SLIDE_DOWN
+        )
+        self.body_revealer.set_transition_duration(self._effective_transition_ms())
+        self.body_revealer.set_reveal_child(not self._collapsed)
+        self.body_revealer.add(self._body_widget)
+        self.body_revealer.set_no_show_all(True)
+        self.body_revealer.connect("notify::child-revealed", self._on_body_revealed_changed)
+        if self._collapsed:
+            self._hide_body()
         self.add(self.header_event_box)
-        self.add(self._body_widget)
+        self.add(self.body_revealer)
         if style is not None:
             apply_element_style(self, style)
         self.hide()
+
+    def _effective_transition_ms(self) -> int:
+        if self._transition_ms <= 0:
+            return 0
+        try:
+            settings = Gtk.Settings.get_default()
+            if settings is not None and not bool(settings.get_property("gtk-enable-animations")):
+                return 0
+        except Exception:
+            pass
+        return int(self._transition_ms)
+
+    def set_transition_duration(self, ms: int) -> None:
+        """Configure dropdown slide animation duration (0ms disables animation)."""
+        self._transition_ms = max(0, int(ms))
+        dur = self._effective_transition_ms()
+        self.body_revealer.set_transition_duration(dur)
+        self.body_revealer.set_transition_type(
+            Gtk.RevealerTransitionType.NONE
+            if dur <= 0
+            else (
+                Gtk.RevealerTransitionType.SLIDE_RIGHT
+                if self._dropdown_orientation == "h"
+                else Gtk.RevealerTransitionType.SLIDE_DOWN
+            )
+        )
+
+    def _on_body_revealed_changed(self, *_args) -> None:
+        if self._collapsed and not self.body_revealer.get_reveal_child() and not self.body_revealer.get_child_revealed():
+            self._hide_body()
+        if self._on_collapsed_changed is not None:
+            self._on_collapsed_changed()
+
+    def projected_alt_delta(self, width: int) -> int:
+        """Return signed height delta between settled target state and live Revealer height."""
+        if self._dropdown_orientation != "v" or not self.get_visible():
+            return 0
+        _min_r, cur_r = self.body_revealer.get_preferred_height_for_width(max(1, int(width)))
+        if self._collapsed:
+            return -int(cur_r)
+        if not self._body_widget.get_visible():
+            self._show_body()
+        _min_b, target_b = self._body_widget.get_preferred_height_for_width(max(1, int(width)))
+        return int(target_b) - int(cur_r)
 
     def _arrow_glyph(self) -> str:
         if self._collapsed:
@@ -603,27 +669,44 @@ class UIDropdownList(Box):
         self._body_widget.hide()
 
     def toggle_collapsed(self) -> None:
-        """Collapse or expand the dropdown body."""
+        """Collapse or expand the dropdown body smoothly."""
         self._collapsed = not self._collapsed
         self.collapse_btn.set_label(self._arrow_glyph())
         set_accessible_name(
             self.collapse_btn,
             f"{'Expand' if self._collapsed else 'Collapse'} {self._collapse_label}",
         )
+        dur = self._effective_transition_ms()
+        self.body_revealer.set_transition_duration(dur)
         if self._collapsed:
-            self._hide_body()
+            self.body_revealer.set_reveal_child(False)
+            if dur <= 0:
+                self._hide_body()
         else:
             self._show_body()
+            self.body_revealer.show()
+            self.body_revealer.set_reveal_child(True)
         if self._on_collapsed_changed is not None:
             self._on_collapsed_changed()
 
     def _reveal_section(self) -> None:
         self.header_row.show_all()
         self.header_event_box.show()
-        if self._collapsed:
-            self._hide_body()
-        else:
+        want_reveal = not self._collapsed
+        if self.body_revealer.get_reveal_child() != want_reveal:
+            self.body_revealer.set_transition_duration(0)
+            if want_reveal:
+                self._show_body()
+                self.body_revealer.set_reveal_child(True)
+            else:
+                self.body_revealer.set_reveal_child(False)
+                self._hide_body()
+            self.body_revealer.set_transition_duration(self._effective_transition_ms())
+        elif want_reveal and not self._body_widget.get_visible():
             self._show_body()
+        elif not want_reveal and not self.body_revealer.get_child_revealed():
+            self._hide_body()
+        self.body_revealer.show()
         self.show()
 
     def reveal(self) -> None:

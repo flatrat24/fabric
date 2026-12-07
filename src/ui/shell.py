@@ -26,7 +26,7 @@ from ..state import (
     TabCoordinator,
     TimerScheduler,
 )
-from .elements import BumpElement, ExpandedContainer, PreviewContainer
+from .elements import BumpElement, ExpandedContainer, PreviewContainer, UIDropdownList
 from .helpers import (
     IslandShellBox,
     SmoothAxisClip,
@@ -380,6 +380,7 @@ class IslandModuleWindow(WaylandWindow):
                 children=[self.expanded_widget],
             )
             self.expanded_box.set_no_show_all(True)
+            self._sync_dropdown_transitions(self.expanded_box)
 
             self.expanded_revealer = Revealer(
                 transition_type=_edge_revealer_transition(revealer_edge, self._reduced_motion),
@@ -1145,6 +1146,33 @@ class IslandModuleWindow(WaylandWindow):
         cap_w = min(self._safe_max_w, getattr(self.expanded_box, "_max_width", self._safe_max_w))
         return float(max(200, min(cap_w, exp_w)))
 
+    def _walk_dropdowns(self, root: Gtk.Widget | None) -> list[UIDropdownList]:
+        found: list[UIDropdownList] = []
+        if root is None:
+            return found
+        stack: list[Gtk.Widget] = [root]
+        while stack:
+            w = stack.pop()
+            if isinstance(w, UIDropdownList):
+                found.append(w)
+            elif isinstance(w, Gtk.Container):
+                stack.extend(w.get_children())
+        return found
+
+    def _sync_dropdown_transitions(self, root: Gtk.Widget | None) -> None:
+        dur = 0 if self._reduced_motion else self._transition_ms
+        for dd in self._walk_dropdowns(root):
+            dd.set_transition_duration(dur)
+
+    def _any_dropdown_animating(self) -> bool:
+        for dd in self._walk_dropdowns(self.expanded_box):
+            try:
+                if dd.body_revealer.get_transition_running():
+                    return True
+            except Exception:
+                pass
+        return False
+
     def _expanded_target_alt(self) -> float:
         if self._panel_orientation == "v":
             target_w = max(1, int(round(self._expanded_target_cross())))
@@ -1153,7 +1181,8 @@ class IslandModuleWindow(WaylandWindow):
                 if self.expanded_box is not None
                 else 200
             )
-            return float(max(1, min(self._safe_max_h, exp_h)))
+            delta = sum(dd.projected_alt_delta(target_w) for dd in self._walk_dropdowns(self.expanded_box))
+            return float(max(1, min(self._safe_max_h, int(exp_h) + int(delta))))
         exp_w = self.expanded_box.get_preferred_width()[1] if self.expanded_box is not None else 260
         return float(max(1, min(self._safe_max_w, exp_w)))
 
@@ -1344,9 +1373,19 @@ class IslandModuleWindow(WaylandWindow):
             stack_running = bool(self.top_stack.get_transition_running())
         except Exception:
             pass
-        keep_going = (now < self._style_end_us or now < self._size_end_us or stack_running) and (
-            now < self._hard_cap_us
-        )
+        revealer_running = False
+        if self.expanded_revealer is not None:
+            try:
+                revealer_running = bool(self.expanded_revealer.get_transition_running())
+            except Exception:
+                pass
+        keep_going = (
+            now < self._style_end_us
+            or now < self._size_end_us
+            or stack_running
+            or revealer_running
+            or self._any_dropdown_animating()
+        ) and (now < self._hard_cap_us)
         if keep_going:
             return True
 
@@ -1412,7 +1451,6 @@ class IslandModuleWindow(WaylandWindow):
             and self.expanded_box is not None
             and self.expanded_revealer is not None
             and self.expanded_revealer.get_reveal_child()
-            and (self.expanded_revealer.get_child_revealed() or self._anim_from_expand_alt is not None or self._transition_ms <= 0)
         ):
             self._sync_expanded_dynamic_height()
             target_cross = float(self._expanded_target_cross())
@@ -1427,11 +1465,14 @@ class IslandModuleWindow(WaylandWindow):
                 if self._anim_to_expand_cross is not None
                 else cur_cross
             )
-            cur_alt = (
-                float(self._applied_expand_alt)
-                if self._applied_expand_alt is not None
-                else (float(self._last_settled_expand_alt) if self._last_settled_expand_alt is not None else None)
-            )
+            if self._applied_expand_alt is not None:
+                cur_alt: float | None = float(self._applied_expand_alt)
+            elif self._last_settled_expand_alt is not None:
+                cur_alt = float(self._last_settled_expand_alt)
+            else:
+                ca = self.expanded_clip.get_allocation()
+                alloc_alt = ca.height if self._panel_orientation == "v" else ca.width
+                cur_alt = float(alloc_alt) if alloc_alt > 10 else None
             anim_target_alt = (
                 float(self._anim_to_expand_alt)
                 if self._anim_to_expand_alt is not None
@@ -1540,12 +1581,13 @@ class IslandModuleWindow(WaylandWindow):
             self._mode_is_expanded()
             and self.expanded_clip is not None
             and self.expanded_revealer is not None
-            and self.expanded_revealer.get_child_revealed()
+            and self.expanded_revealer.get_reveal_child()
             and self._anim_from_expand_alt is None
+            and not self._any_dropdown_animating()
         ):
             ca = self.expanded_clip.get_allocation()
             live_alt = ca.height if self._panel_orientation == "v" else ca.width
-            if live_alt > 10:
+            if live_alt > 10 and (self.expanded_revealer.get_child_revealed() or self._last_settled_expand_alt is None):
                 self._last_settled_expand_alt = int(live_alt)
         self._update_input_shape()
 
