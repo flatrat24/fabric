@@ -95,6 +95,28 @@
 
   mkCalendarJson = mkCalendarJsonWithGlobals sharedDefaults;
 
+  cleanNullColors = c: lib.filterAttrs (_: v: v != null) (if c == null then {} else c);
+
+  resolveModeTheme = {
+    mode,
+    basePalette ? sharedDefaults.palette,
+    baseColors ? {},
+    modeCfg ? {},
+  }: let
+    modePaletteOverride = modeCfg.palette or {};
+    baseWasCustomized = basePalette != sharedDefaults.palette;
+    effectivePalette =
+      if mode == "dark" then
+        if modePaletteOverride == {} && baseWasCustomized
+        then sharedDefaults.light.palette // basePalette
+        else sharedDefaults.dark.palette // modePaletteOverride
+      else sharedDefaults.light.palette // basePalette // modePaletteOverride;
+    effectiveColors = (cleanNullColors baseColors) // (cleanNullColors (modeCfg.colors or {}));
+  in {
+    palette = effectivePalette;
+    colors = effectiveColors;
+  };
+
   mkRenderedCss = {
     palette ? sharedDefaults.palette,
     colors ? {},
@@ -148,7 +170,56 @@
     btn_radius = toString sharedDefaults.btnRadius;
   };
 
-  mkConfigFromModuleCfg = cfg: {
+  mkThemeCssSet = {
+    palette ? sharedDefaults.palette,
+    colors ? {},
+    light ? {},
+    dark ? {},
+    colorScheme ? sharedDefaults.colorScheme,
+    opacity ? sharedDefaults.opacity,
+  }: let
+    lightTheme = resolveModeTheme {
+      mode = "light";
+      basePalette = palette;
+      baseColors = colors;
+      modeCfg = light;
+    };
+    darkTheme = resolveModeTheme {
+      mode = "dark";
+      basePalette = palette;
+      baseColors = colors;
+      modeCfg = dark;
+    };
+    lightCss = mkRenderedCss {
+      palette = lightTheme.palette;
+      colors = lightTheme.colors;
+      inherit opacity;
+    };
+    darkCss = mkRenderedCss {
+      palette = darkTheme.palette;
+      colors = darkTheme.colors;
+      inherit opacity;
+    };
+  in {
+    light = lightCss;
+    dark = darkCss;
+    default = if colorScheme == "dark" then darkCss else lightCss;
+  };
+
+  mkConfigFromModuleCfg = cfg: let
+    lightTheme = resolveModeTheme {
+      mode = "light";
+      basePalette = cfg.palette;
+      baseColors = cfg.colors;
+      modeCfg = cfg.light;
+    };
+    darkTheme = resolveModeTheme {
+      mode = "dark";
+      basePalette = cfg.palette;
+      baseColors = cfg.colors;
+      modeCfg = cfg.dark;
+    };
+  in {
     durations = {
       notification = cfg.durations.notification;
       music = cfg.durations.music;
@@ -202,7 +273,11 @@
       notifyOnFinish = cfg.recording.notifyOnFinish;
       openDirectoryCommand = cfg.recording.openDirectoryCommand;
     };
-    palette = cfg.palette;
+    colorScheme = cfg.colorScheme;
+    palette = if cfg.colorScheme == "dark" then darkTheme.palette else lightTheme.palette;
+    colors = cleanNullColors cfg.colors;
+    light = lightTheme;
+    dark = darkTheme;
     remoteHosts = cfg.remoteHosts;
   };
 
@@ -246,7 +321,17 @@
     services = mkTabJsonWithGlobals sharedDefaults sharedDefaults.services;
     calendar = mkCalendarJsonWithGlobals sharedDefaults sharedDefaults.calendar;
     recording = sharedDefaults.recording;
+    colorScheme = sharedDefaults.colorScheme;
     palette = sharedDefaults.palette;
+    colors = {};
+    light = {
+      palette = sharedDefaults.light.palette;
+      colors = {};
+    };
+    dark = {
+      palette = sharedDefaults.dark.palette;
+      colors = {};
+    };
     remoteHosts = [ ];
   };
 
@@ -257,7 +342,9 @@ in {
     sharedDefaults
     fabricPythonPkg
     pythonEnv
+    resolveModeTheme
     mkRenderedCss
+    mkThemeCssSet
     mkConfigJson
     mkConfigFromModuleCfg
     mkTabJson
@@ -265,15 +352,38 @@ in {
     defaultConfigAttr
     ;
 
-  mkFabric = {
+  mkFabric = lib.makeOverridable ({
     config ? {},
     palette ? sharedDefaults.palette,
     colors ? {},
+    light ? {},
+    dark ? {},
+    colorScheme ? (config.colorScheme or sharedDefaults.colorScheme),
     pname ? "fabricctl",
     version ? "1.0.1",
     doCheck ? true,
   }: let
     resolvedGlobals = sharedDefaults // config;
+    basePalette = palette // (config.palette or {});
+    baseColors = (cleanNullColors colors) // (cleanNullColors (config.colors or {}));
+    lightOverride = {
+      palette = (config.light.palette or {}) // (light.palette or {});
+      colors = (cleanNullColors (config.light.colors or {})) // (cleanNullColors (light.colors or {}));
+    };
+    darkOverride = {
+      palette = (config.dark.palette or {}) // (dark.palette or {});
+      colors = (cleanNullColors (config.dark.colors or {})) // (cleanNullColors (dark.colors or {}));
+    };
+    lightTheme = resolveModeTheme {
+      mode = "light";
+      inherit basePalette baseColors;
+      modeCfg = lightOverride;
+    };
+    darkTheme = resolveModeTheme {
+      mode = "dark";
+      inherit basePalette baseColors;
+      modeCfg = darkOverride;
+    };
     tabBase = {
       center = mkTabJsonWithGlobals resolvedGlobals sharedDefaults.center;
       notifications = mkTabJsonWithGlobals resolvedGlobals sharedDefaults.notifications;
@@ -284,14 +394,19 @@ in {
       calendar = mkCalendarJsonWithGlobals resolvedGlobals sharedDefaults.calendar;
     };
     mergedConfig = lib.recursiveUpdate (defaultConfigAttr // tabBase) (config // {
-      palette = sharedDefaults.palette // palette // (config.palette or {});
+      inherit colorScheme;
+      palette = if colorScheme == "dark" then darkTheme.palette else lightTheme.palette;
+      colors = baseColors;
+      light = lightTheme;
+      dark = darkTheme;
     });
     configJson = mkConfigJson mergedConfig;
-    renderedCss = mkRenderedCss {
-      inherit
-        palette
-        colors
-        ;
+    themeCss = mkThemeCssSet {
+      palette = basePalette;
+      colors = baseColors;
+      light = lightOverride;
+      dark = darkOverride;
+      inherit colorScheme;
       opacity = mergedConfig.opacity or sharedDefaults.opacity;
     };
   in pkgs.stdenv.mkDerivation {
@@ -313,6 +428,7 @@ in {
       pkgs.cairo
       pkgs.gdk-pixbuf
       pkgs.glib
+      pkgs.gsettings-desktop-schemas
       pkgs.gtk-layer-shell
       pkgs.gtk3
       pkgs.pango
@@ -333,9 +449,12 @@ in {
 
       makeWrapper ${pythonEnv}/bin/python3 $out/bin/fabricctl \
         --add-flags "-m src.main" \
-        --set-default FABRIC_ISLAND_CSS "${renderedCss}" \
+        --set-default FABRIC_ISLAND_CSS "${themeCss.default}" \
+        --set-default FABRIC_ISLAND_LIGHT_CSS "${themeCss.light}" \
+        --set-default FABRIC_ISLAND_DARK_CSS "${themeCss.dark}" \
         --set-default FABRIC_ISLAND_CONFIG "${configJson}" \
         --prefix PYTHONPATH : "$out/lib/fabric-island" \
+        --prefix XDG_DATA_DIRS : "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}" \
         --prefix PATH : ${lib.makeBinPath [ pkgs.coreutils pkgs.iproute2 pkgs.iputils pkgs.pipewire pkgs.pulseaudio pkgs.wireguard-tools pkgs.wl-screenrec pkgs.xdg-utils ]} \
         --prefix GI_TYPELIB_PATH : ${lib.makeSearchPath "lib/girepository-1.0" [
           pkgs.gdk-pixbuf
@@ -369,5 +488,5 @@ in {
       mainProgram = "fabricctl";
       platforms = lib.platforms.linux;
     };
-  };
+  });
 }

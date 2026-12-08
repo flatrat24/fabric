@@ -21,41 +21,41 @@ from gi.repository import Gio, GLib
 KHAL_COLOR_PALETTE_KEYS: dict[str, tuple[str, str]] = {
     "black": ("fg02", "#393552"),
     "white": ("bg01", "#FFFAF3"),
-    "brown": ("base01", "#A67C52"),
-    "yellow": ("base03", "#EFAE23"),
+    "brown": ("base01", "#B4637A"),
+    "yellow": ("base03", "#EA9D34"),
     "dark gray": ("fg00", "#575279"),
     "dark grey": ("fg00", "#575279"),
-    "light gray": ("fg01", "#9893A5"),
-    "light grey": ("fg01", "#9893A5"),
-    "dark green": ("base02", "#4C9344"),
-    "light green": ("base10", "#89BA40"),
-    "dark blue": ("base04", "#408FF4"),
-    "light blue": ("base12", "#7DD1F7"),
-    "dark magenta": ("base05", "#6352BF"),
-    "light magenta": ("base13", "#BB8ECF"),
-    "dark cyan": ("base06", "#0599BB"),
-    "light cyan": ("base14", "#37A9C2"),
-    "dark red": ("base01", "#A01A40"),
-    "light red": ("base09", "#D83F5D"),
+    "light gray": ("fg01", "#797593"),
+    "light grey": ("fg01", "#797593"),
+    "dark green": ("base02", "#286983"),
+    "light green": ("base10", "#286983"),
+    "dark blue": ("base04", "#56949F"),
+    "light blue": ("base12", "#56949F"),
+    "dark magenta": ("base05", "#907AA9"),
+    "light magenta": ("base13", "#907AA9"),
+    "dark cyan": ("base06", "#D7827E"),
+    "light cyan": ("base14", "#D7827E"),
+    "dark red": ("base01", "#B4637A"),
+    "light red": ("base09", "#D7827E"),
     # Helpful non-khal aliases
-    "red": ("base01", "#A01A40"),
-    "green": ("base02", "#4C9344"),
-    "blue": ("base04", "#408FF4"),
-    "magenta": ("base05", "#6352BF"),
-    "purple": ("base05", "#6352BF"),
-    "cyan": ("base06", "#0599BB"),
+    "red": ("base01", "#B4637A"),
+    "green": ("base02", "#286983"),
+    "blue": ("base04", "#56949F"),
+    "magenta": ("base05", "#907AA9"),
+    "purple": ("base05", "#907AA9"),
+    "cyan": ("base06", "#D7827E"),
     "orange": ("base03", "#EA9D34"),
-    "gray": ("fg01", "#9893A5"),
-    "grey": ("fg01", "#9893A5"),
+    "gray": ("fg01", "#797593"),
+    "grey": ("fg01", "#797593"),
 }
 
 FALLBACK_PALETTE_KEYS: tuple[tuple[str, str], ...] = (
-    ("base04", "#408FF4"),
-    ("base02", "#4C9344"),
-    ("base05", "#6352BF"),
-    ("base03", "#EFAE23"),
-    ("base06", "#0599BB"),
-    ("base01", "#A01A40"),
+    ("base04", "#56949F"),
+    ("base02", "#286983"),
+    ("base05", "#907AA9"),
+    ("base03", "#EA9D34"),
+    ("base06", "#D7827E"),
+    ("base01", "#B4637A"),
 )
 
 
@@ -524,6 +524,17 @@ class CalendarProvider:
         return self._scroll_center_offset
 
     def snapshot(self) -> CalendarSnapshot:
+        return self._snapshot
+
+    def set_palette(self, palette: dict[str, str]) -> CalendarSnapshot:
+        """Update the active theme palette used for token/khal color resolution and refresh."""
+        from dataclasses import replace
+
+        new_pal = {str(k).strip().lower(): str(v).strip() for k, v in (palette or {}).items()}
+        if new_pal != self.config.palette:
+            self.config = replace(self.config, palette=new_pal)
+            self.repo.config = self.config
+            return self.refresh()
         return self._snapshot
 
     def set_week_offset(self, offset: int) -> CalendarSnapshot:

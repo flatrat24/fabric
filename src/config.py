@@ -40,6 +40,65 @@ DEFAULT_RECORDING_NOTIFY_ON_FINISH = True
 DEFAULT_RECORDING_OPEN_DIR_COMMAND = "xdg-open"
 DEFAULT_ELLIPSIZED_TEXT_SCROLL = "always"
 VALID_ELLIPSIZED_SCROLL_MODES = ("always", "hover", "never")
+DEFAULT_COLOR_SCHEME = "auto"
+VALID_COLOR_SCHEMES = ("auto", "light", "dark")
+VALID_SEMANTIC_COLOR_KEYS = ("hover", "active", "urgent", "info", "brightness")
+
+DEFAULT_LIGHT_PALETTE: dict[str, str] = {
+    "bg00": "FAF4ED",
+    "bg01": "FFFAF3",
+    "bg02": "F2E9E1",
+    "fg00": "575279",
+    "fg01": "797593",
+    "fg02": "393552",
+    "grey00": "DFDAD9",
+    "grey01": "F4EDE8",
+    "grey02": "CECACD",
+    "base00": "FAF4ED",
+    "base01": "B4637A",
+    "base02": "286983",
+    "base03": "EA9D34",
+    "base04": "56949F",
+    "base05": "907AA9",
+    "base06": "D7827E",
+    "base07": "575279",
+    "base08": "797593",
+    "base09": "D7827E",
+    "base10": "286983",
+    "base11": "EA9D34",
+    "base12": "56949F",
+    "base13": "907AA9",
+    "base14": "D7827E",
+    "base15": "575279",
+}
+
+DEFAULT_DARK_PALETTE: dict[str, str] = {
+    "bg00": "232136",
+    "bg01": "2A273F",
+    "bg02": "393552",
+    "fg00": "E0DEF4",
+    "fg01": "908CAA",
+    "fg02": "FAF4ED",
+    "grey00": "44415A",
+    "grey01": "2A283E",
+    "grey02": "56526E",
+    "base00": "232136",
+    "base01": "EB6F92",
+    "base02": "3E8FB0",
+    "base03": "F6C177",
+    "base04": "9CCFD8",
+    "base05": "C4A7E7",
+    "base06": "EA9A97",
+    "base07": "E0DEF4",
+    "base08": "908CAA",
+    "base09": "EA9A97",
+    "base10": "3E8FB0",
+    "base11": "F6C177",
+    "base12": "9CCFD8",
+    "base13": "C4A7E7",
+    "base14": "EA9A97",
+    "base15": "E0DEF4",
+}
 
 VALID_EDGES = ("top", "bottom", "left", "right")
 VALID_BUMP_DIRECTIONS = ("left", "right", "up", "down")
@@ -52,6 +111,14 @@ class BumpPositionConfig:
     anchor: str = "top left"
     direction: str = "right"  # "left" | "right" | "up" | "down"
     percent: float = 0.0
+
+
+@dataclass(frozen=True)
+class ThemeModeConfig:
+    """Resolved palette and semantic accent color overrides for light or dark mode."""
+
+    palette: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_LIGHT_PALETTE))
+    colors: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -330,7 +397,15 @@ class IslandConfig:
     exclude_self_host: bool = True
     ellipsized_text_scroll: str = DEFAULT_ELLIPSIZED_TEXT_SCROLL
     audio_visual_sections: AudioVisualSectionsConfig = field(default_factory=AudioVisualSectionsConfig)
-    palette: dict[str, str] = field(default_factory=dict)
+    color_scheme: str = DEFAULT_COLOR_SCHEME
+    palette: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_LIGHT_PALETTE))
+    colors: dict[str, str] = field(default_factory=dict)
+    light: ThemeModeConfig = field(
+        default_factory=lambda: ThemeModeConfig(palette=dict(DEFAULT_LIGHT_PALETTE))
+    )
+    dark: ThemeModeConfig = field(
+        default_factory=lambda: ThemeModeConfig(palette=dict(DEFAULT_DARK_PALETTE))
+    )
     center: EdgeTabConfig = field(default_factory=default_center_tab_config)
     notifications: EdgeTabConfig = field(default_factory=default_notifications_tab_config)
     audio_visual: EdgeTabConfig = field(default_factory=default_audio_visual_tab_config)
@@ -346,6 +421,10 @@ class IslandConfig:
     def center_sections(self) -> AudioVisualSectionsConfig:
         """Backwards-compatible alias for `audio_visual_sections`."""
         return self.audio_visual_sections
+
+    def theme_for_mode(self, mode: str) -> ThemeModeConfig:
+        """Return resolved palette and semantic colors for `'light'` or `'dark'`."""
+        return self.dark if str(mode).strip().lower() == "dark" else self.light
 
     @property
     def compact_content_height(self) -> int:
@@ -537,6 +616,61 @@ def _parse_str_tuple(raw_val: Any) -> tuple[str, ...]:
     if not isinstance(raw_val, (list, tuple)):
         return ()
     return tuple(str(x).strip() for x in raw_val if str(x).strip())
+
+
+def _normalize_hex_token(raw: Any) -> str:
+    return str(raw).strip().lstrip("#").replace(" ", "")
+
+
+def _parse_palette_dict(raw_val: Any) -> dict[str, str]:
+    if not isinstance(raw_val, dict):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in raw_val.items():
+        if v is None:
+            continue
+        key = str(k).strip().lower()
+        val = _normalize_hex_token(v)
+        if key and val:
+            out[key] = val
+    return out
+
+
+def _parse_colors_dict(raw_val: Any) -> dict[str, str]:
+    if not isinstance(raw_val, dict):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in raw_val.items():
+        if v is None:
+            continue
+        key = str(k).strip().lower()
+        val = _normalize_hex_token(v)
+        if key in VALID_SEMANTIC_COLOR_KEYS and val:
+            out[key] = val
+    return out
+
+
+def _resolve_mode_theme(
+    mode: str,
+    base_palette: dict[str, str],
+    base_colors: dict[str, str],
+    raw_mode: Any,
+) -> ThemeModeConfig:
+    mode_dict = raw_mode if isinstance(raw_mode, dict) else {}
+    mode_palette = _parse_palette_dict(mode_dict.get("palette"))
+    mode_colors = _parse_colors_dict(mode_dict.get("colors"))
+    base_customized = bool(base_palette) and base_palette != {
+        k.lower(): v for k, v in DEFAULT_LIGHT_PALETTE.items()
+    }
+    if mode == "dark":
+        if not mode_palette and base_customized:
+            eff_palette = {**DEFAULT_LIGHT_PALETTE, **base_palette}
+        else:
+            eff_palette = {**DEFAULT_DARK_PALETTE, **mode_palette}
+    else:
+        eff_palette = {**DEFAULT_LIGHT_PALETTE, **base_palette, **mode_palette}
+    eff_colors = {**base_colors, **mode_colors}
+    return ThemeModeConfig(palette=eff_palette, colors=eff_colors)
 
 
 def _parse_calendar_config(raw_section: Any, raw_palette: Any) -> CalendarConfig:
@@ -747,12 +881,15 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         visual_display_default_open=_section_open("visualDisplay", True),
     )
 
-    raw_pal = raw.get("palette")
-    palette = (
-        {str(k).strip().lower(): str(v).strip() for k, v in raw_pal.items()}
-        if isinstance(raw_pal, dict)
-        else {}
-    )
+    raw_scheme = _first_present(raw, "colorScheme", "color-scheme", "color_scheme")
+    scheme_str = str(raw_scheme or DEFAULT_COLOR_SCHEME).strip().lower()
+    color_scheme = scheme_str if scheme_str in VALID_COLOR_SCHEMES else DEFAULT_COLOR_SCHEME
+
+    base_palette = _parse_palette_dict(raw.get("palette"))
+    base_colors = _parse_colors_dict(raw.get("colors"))
+    light_theme = _resolve_mode_theme("light", base_palette, base_colors, raw.get("light"))
+    dark_theme = _resolve_mode_theme("dark", base_palette, base_colors, raw.get("dark"))
+    palette = dark_theme.palette if color_scheme == "dark" else light_theme.palette
     opacity_val = _clamp_opacity(raw.get("opacity"), DEFAULT_OPACITY)
     assert opacity_val is not None
     exclude_self_raw = raw.get("excludeSelfHost")
@@ -810,7 +947,11 @@ def load_config(config_path: str | None = None) -> IslandConfig:
         exclude_self_host=exclude_self_host,
         ellipsized_text_scroll=scroll_mode,
         audio_visual_sections=av_sections,
+        color_scheme=color_scheme,
         palette=palette,
+        colors=base_colors,
+        light=light_theme,
+        dark=dark_theme,
         center=center_cfg,
         notifications=_parse_edge_tab(
             raw.get("notifications"),
@@ -866,7 +1007,7 @@ def load_config(config_path: str | None = None) -> IslandConfig:
             global_hover_delay=hover_delay,
             global_leave_delay=leave_delay,
         ),
-        calendar=_parse_calendar_config(raw.get("calendar"), raw.get("palette")),
+        calendar=_parse_calendar_config(raw.get("calendar"), palette),
         recording=_parse_recording_config(
             raw.get("recording")
             if isinstance(raw.get("recording"), dict)

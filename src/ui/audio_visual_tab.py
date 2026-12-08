@@ -178,7 +178,7 @@ class SystemControlsView(Box):
                 min_value=0.0,
                 max_value=100.0,
                 step=5.0,
-                colors=SliderColors(fill_color="#EFAE23"),
+                colors=SliderColors(fill_color="#EA9D34"),
                 icon="\uf185",
                 icon_tooltip="display brightness",
                 on_change=lambda v: self._handle_brightness_slider(v),
@@ -225,6 +225,12 @@ class SystemControlsView(Box):
         )
         self.add(self.volume_row)
         self.show_all()
+
+    def update_brightness_color(self, hex_color: str) -> None:
+        """Update the brightness slider fill accent color."""
+        if self.brightness_slider is not None:
+            norm = hex_color if str(hex_color).startswith("#") else f"#{hex_color}"
+            self.brightness_slider.set_colors(SliderColors(fill_color=norm))
 
     def _handle_brightness_slider(self, value: float) -> None:
         pct = max(0, min(100, int(round(value))))
@@ -316,7 +322,7 @@ class _DisplayRecordingCard(UICard):
             self.preview_thumb.overlay.set_overlay_pass_through(self.preview_mockup, True)
         self.update_preview(initial_pixbuf)
 
-        self.rec_dot = ColorDot("#A01A40", diameter=8, name="recording-dot")
+        self.rec_dot = ColorDot("#B4637A", diameter=8, name="recording-dot")
         self.rec_dot.set_no_show_all(True)
         self.rec_dot.hide()
 
@@ -611,6 +617,7 @@ class VisualDisplaySectionView(UIDropdownList):
         self._blink_on: bool = True
         self._recording_active: bool = False
         self._outputs_sig: tuple[str, ...] | None = None
+        self._rec_dot_color: str = "#B4637A"
         self.display_cards: dict[str, _DisplayRecordingCard] = {}
 
         if self._preview_service is not None:
@@ -722,6 +729,7 @@ class VisualDisplaySectionView(UIDropdownList):
                         initial_pixbuf=initial_pb,
                         max_width=self._max_width,
                     )
+                    card.rec_dot.set_color(self._rec_dot_color)
                     self.display_cards[out.name] = card
                     self.body_box.add(card)
             self.body_box.show_all()
@@ -1157,6 +1165,16 @@ class AudioVisualModule(EdgeWidgetModule):
             desktop_entry=stream.application_id,
             title=stream.description,
         )
+
+    def set_theme_colors(self, *, brightness_hex: str | None = None, urgent_hex: str | None = None) -> None:
+        """Apply active theme accent colors to dynamic sliders and recording indicator."""
+        if brightness_hex and self.system_controls_view is not None:
+            self.system_controls_view.update_brightness_color(brightness_hex)
+        if urgent_hex and self.visual_display_view is not None:
+            norm = urgent_hex if str(urgent_hex).startswith("#") else f"#{urgent_hex}"
+            self.visual_display_view._rec_dot_color = norm
+            for card in self.visual_display_view.display_cards.values():
+                card.rec_dot.set_color(norm)
 
     def _on_section_collapsed_changed(self) -> None:
         self._sync_live_previews()

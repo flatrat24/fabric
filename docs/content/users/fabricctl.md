@@ -40,6 +40,7 @@ fabricctl hide center,columns
 | `dismiss` | — | Dismiss active or latest notification |
 | `restore` | — | Restore last dismissed notification |
 | `media` | `<mpd\|mpris> <action>` | Run `play-pause`, `toggle`, `previous`, `prev`, `next`, or `preview` |
+| `theme` | `<status\|light\|dark\|toggle\|auto>` | Inspect or live-switch the active color scheme without restarting |
 | `completions` | `<bash\|zsh\|fish\|nushell>` | Print shell completion script |
 
 ## Niri Keybind Examples

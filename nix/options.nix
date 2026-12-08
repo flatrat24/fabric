@@ -125,6 +125,33 @@
       description = "Optional gap in pixels between the screen edge and floating ${name} states; null uses global floatingGap.";
     };
   } // extraOptions;
+  mkColorOverridesOptions = modeSuffix: {
+    hover = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override${modeSuffix} for hover borders, expanded state, music popup, and sliders; null uses palette.base04.";
+    };
+    active = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override${modeSuffix} for focused/online/charging active states; null uses palette.base02.";
+    };
+    urgent = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override${modeSuffix} for urgent, critical, warning, or disabled states; null uses palette.base01.";
+    };
+    info = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override${modeSuffix} for notifications, volume bar, and active indicators; null uses palette.base02.";
+    };
+    brightness = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional hex accent color override${modeSuffix} for brightness OSD bar; null uses palette.base03.";
+    };
+  };
 in {
   enable = lib.mkOption {
     type = lib.types.bool;
@@ -468,38 +495,36 @@ in {
     };
   };
 
+  colorScheme = lib.mkOption {
+    type = lib.types.enum [ "auto" "light" "dark" ];
+    default = defaults.colorScheme;
+    description = "Color scheme mode: 'auto' follows desktop light/dark preference (falling back to light), or force 'light' or 'dark'.";
+  };
+
   palette = lib.mkOption {
     type = lib.types.attrsOf lib.types.str;
     default = defaults.palette;
-    description = "Base16/theme hex color palette used to template the GTK stylesheet and calendar token colors.";
+    description = "Default/fallback Base16/theme hex color palette used to template the GTK stylesheet and calendar token colors.";
   };
 
-  colors = {
-    hover = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Optional hex accent color override for hover borders, expanded state, music popup, and sliders; null uses palette.base04.";
+  colors = mkColorOverridesOptions "";
+
+  light = {
+    palette = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      description = "Hex color palette overrides for light mode; merged over the base palette.";
     };
-    active = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Optional hex accent color override for focused/online/charging active states; null uses palette.base02.";
+    colors = mkColorOverridesOptions " in light mode";
+  };
+
+  dark = {
+    palette = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      description = "Hex color palette overrides for dark mode; merged over the built-in dark palette (or base palette if palette was customized without dark.palette).";
     };
-    urgent = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Optional hex accent color override for urgent, critical, warning, or disabled states; null uses palette.base01.";
-    };
-    info = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Optional hex accent color override for notifications, volume bar, and active indicators; null uses palette.base02.";
-    };
-    brightness = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Optional hex accent color override for brightness OSD bar; null uses palette.base03.";
-    };
+    colors = mkColorOverridesOptions " in dark mode";
   };
 
   remoteHosts = lib.mkOption {

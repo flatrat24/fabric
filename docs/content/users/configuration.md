@@ -7,8 +7,8 @@ weight = 3
 Configure Fabric Island in three ways:
 
 1. NixOS or Home Manager: `services.fabricIsland.*`
-2. Flake builder: `fabricLib.${system}.mkFabric { config = ...; palette = ...; colors = ...; }`
-3. Runtime files: `--config path/to/config.json --css path/to/style.css` (or `FABRIC_ISLAND_CONFIG` and `FABRIC_ISLAND_CSS`)
+2. Flake builder: `fabricLib.${system}.mkFabric { config = ...; light = ...; dark = ...; colorScheme = ...; }`
+3. Runtime files: `--config path/to/config.json --css path/to/style.css` (or `--light-css` / `--dark-css`, and `FABRIC_ISLAND_CONFIG`, `FABRIC_ISLAND_CSS`, `FABRIC_ISLAND_LIGHT_CSS`, `FABRIC_ISLAND_DARK_CSS`)
 
 All defaults live in `nix/defaults.nix`, schemas in `nix/options.nix`, and parsers in `src/config.py`.
 
@@ -142,7 +142,29 @@ services.fabricIsland.calendar = {
 
 ## Theme Palette and Semantic Colors
 
-Set hex values (with or without `#`) in `services.fabricIsland.palette` and `services.fabricIsland.colors`:
+Configure light and dark mode colors directly, and choose how the active theme is selected:
 
-- `palette`: `bg00`, `bg01`, `bg02`, `fg00`, `fg01`, `fg02`, `grey00`, `grey01`, `grey02`, `base01`..`base05`
-- `colors`: `hover` (`base05`), `active` (`base02`), `urgent` (`base01`), `info` (`base04`), `brightness` (`base03`)
+- `colorScheme`: `"auto"` (default; follows `org.gnome.desktop.interface` `color-scheme` / `xdg-desktop-portal` `org.freedesktop.appearance` `color-scheme` and live-switches without restarting via `fabricctl theme`), `"light"`, or `"dark"`.
+- `light.palette` / `dark.palette`: hex palette overrides (`bg00`, `bg01`, `bg02`, `fg00`, `fg01`, `fg02`, `grey00`, `grey01`, `grey02`, `base00`–`base15`) for light and dark modes (defaulting to Rosé Pine Dawn and Rosé Pine Moon).
+- `light.colors` / `dark.colors`: mode-specific semantic accent overrides (`hover`, `active`, `urgent`, `info`, `brightness`).
+- `palette` / `colors`: base fallback palette and semantic overrides used when mode-specific overrides are not set.
+
+```nix
+services.fabricIsland = {
+  colorScheme = "auto";
+  light = {
+    palette = {
+      bg00 = "FAF4ED";
+      fg00 = "575279";
+    };
+    colors.hover = "907AA9";
+  };
+  dark = {
+    palette = {
+      bg00 = "232136";
+      fg00 = "E0DEF4";
+    };
+    colors.hover = "C4A7E7";
+  };
+};
+```

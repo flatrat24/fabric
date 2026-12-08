@@ -18,7 +18,7 @@ bottom_footnotes = true
 [markdown.highlighting]
 style = "class"
 light_theme = "rose-pine-dawn"
-dark_theme = "rose-pine"
+dark_theme = "rose-pine-moon"
 
 [translations]
 errata_section = "Updates"

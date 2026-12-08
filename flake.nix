@@ -136,6 +136,7 @@
         pkgs.gdk-pixbuf
         pkgs.glib.out
         pkgs.gobject-introspection
+        pkgs.gsettings-desktop-schemas
         pkgs.gtk-layer-shell
         pkgs.gtk3
         pkgs.harfbuzz

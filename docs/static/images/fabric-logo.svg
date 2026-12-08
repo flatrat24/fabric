@@ -5,18 +5,23 @@
       --fi-bg02: #F2E9E1;
       --fi-fg00: #575279;
       --fi-grey00: #DFDAD9;
-      --fi-base01: #A01A40;
-      --fi-base02: #4C9344;
-      --fi-base03: #EFAE23;
-      --fi-base04: #408FF4;
-      --fi-base05: #6352BF;
+      --fi-base01: #B4637A;
+      --fi-base02: #286983;
+      --fi-base03: #EA9D34;
+      --fi-base04: #56949F;
+      --fi-base05: #907AA9;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --fi-bg01: #443F5E;
-        --fi-bg02: #575279;
-        --fi-fg00: #FAF4ED;
-        --fi-grey00: #6C668E;
+        --fi-bg01: #2A273F;
+        --fi-bg02: #393552;
+        --fi-fg00: #E0DEF4;
+        --fi-grey00: #44415A;
+        --fi-base01: #EB6F92;
+        --fi-base02: #3E8FB0;
+        --fi-base03: #F6C177;
+        --fi-base04: #9CCFD8;
+        --fi-base05: #C4A7E7;
       }
     }
   </style>

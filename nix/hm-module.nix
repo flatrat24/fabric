@@ -24,13 +24,19 @@
       inherit (cfg)
         palette
         colors
+        light
+        dark
+        colorScheme
         ;
     };
   configJson = fabricLib.mkConfigJson resolvedConfig;
-  renderedCss = fabricLib.mkRenderedCss {
+  themeCss = fabricLib.mkThemeCssSet {
     inherit (cfg)
       palette
       colors
+      light
+      dark
+      colorScheme
       opacity
       ;
   };
@@ -59,7 +65,9 @@ in {
       Service = {
         Environment = [
           "FABRIC_ISLAND_CONFIG=${configJson}"
-          "FABRIC_ISLAND_CSS=${renderedCss}"
+          "FABRIC_ISLAND_CSS=${themeCss.default}"
+          "FABRIC_ISLAND_LIGHT_CSS=${themeCss.light}"
+          "FABRIC_ISLAND_DARK_CSS=${themeCss.dark}"
         ];
         ExecStart = "${lib.getExe builtPackage} run";
         Restart = "on-failure";

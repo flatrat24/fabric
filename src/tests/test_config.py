@@ -182,7 +182,7 @@ class ConfigTests(unittest.TestCase):
                             "ignoreHiddenDirs": False,
                             "categoryColors": {
                                 "personal": "dark green",
-                                "work": "#408FF4",
+                                "work": "#56949F",
                             },
                         },
                         "remoteHosts": [
@@ -252,7 +252,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.calendar.directory, "/tmp/my-cal")
             self.assertFalse(cfg.calendar.ignore_hidden_dirs)
             self.assertEqual(cfg.calendar.category_colors["personal"], "dark green")
-            self.assertEqual(cfg.calendar.category_colors["work"], "#408FF4")
+            self.assertEqual(cfg.calendar.category_colors["work"], "#56949F")
             self.assertEqual(cfg.bump_hover_padding, 12)
             self.assertEqual(cfg.hover_delay_ms, 90)
             self.assertEqual(cfg.leave_delay_ms, 250)

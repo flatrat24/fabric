@@ -12,7 +12,9 @@ import sys
 import gi
 
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk
 
 from fabric import Application
 
@@ -22,6 +24,14 @@ from .config import load_config
 from .services.niri import NiriIntegration, NiriState
 from .services.screencopy import WindowPreviewService
 from .state import EdgeTabMode, TabCoordinator
+from .theme import (
+    SystemColorSchemeMonitor,
+    build_override_css,
+    render_stylesheet,
+    resolve_active_mode,
+    resolve_semantic_colors,
+    resolve_slider_thumb_hex,
+)
 from .ui.audio_visual_tab import AudioVisualModule
 from .ui.calendar_tab import CalendarModule
 from .ui.columns_tab import ColumnsModule
@@ -58,6 +68,7 @@ EDGE_TAB_IDS = (
 VALID_TAB_ACTIONS = ("status", "preview", "expand", "hide", "toggle-preview", "toggle-expand")
 EXPAND_ACTIONS = ("expand", "toggle-expand")
 EXPANDABLE_TAB_IDS = ("notifications", "audio-visual", "services", "calendar")
+VALID_THEME_ACTIONS = ("status", "light", "dark", "toggle", "auto")
 
 
 def _normalize_targets(raw_targets: list[str]) -> tuple[list[str], str | None]:
@@ -103,23 +114,14 @@ def _invoke_running_action(action_name: str, args: list[str] | None = None) -> t
         return (False, "")
 
 
-def resolve_slider_thumb_hex(palette: dict[str, str]) -> str | None:
-    """Return `bg00` in light palettes and `fg00` in dark palettes (without leading `#`)."""
-    if "bg00" not in palette and "fg00" not in palette:
-        return None
-    bg_raw = palette.get("bg00", "FAF4ED").strip().lstrip("#")
-    fg_raw = palette.get("fg00", "575279").strip().lstrip("#")
-    if len(bg_raw) != 6 or len(fg_raw) != 6:
-        return None
-    try:
-        bg_luma = 299 * int(bg_raw[0:2], 16) + 587 * int(bg_raw[2:4], 16) + 114 * int(bg_raw[4:6], 16)
-        fg_luma = 299 * int(fg_raw[0:2], 16) + 587 * int(fg_raw[2:4], 16) + 114 * int(fg_raw[4:6], 16)
-    except ValueError:
-        return None
-    return fg_raw if bg_luma < fg_luma else bg_raw
-
-
-def _run_daemon(config_path: str | None, css_path: str | None, start_visible: bool) -> int:
+def _run_daemon(
+    config_path: str | None,
+    css_path: str | None,
+    start_visible: bool,
+    *,
+    light_css_path: str | None = None,
+    dark_css_path: str | None = None,
+) -> int:
     try:
         locale.setlocale(locale.LC_ALL, "")
     except locale.Error:
@@ -582,79 +584,122 @@ def _run_daemon(config_path: str | None, css_path: str | None, start_visible: bo
         return "ok"
 
     app = Application(APP_NAME, *windows)
-    resolved_css = css_path or os.environ.get("FABRIC_ISLAND_CSS")
-    if resolved_css and os.path.exists(resolved_css):
-        app.set_stylesheet_from_file(resolved_css, compile=False)
-
     reduced_motion = any(getattr(w, "_reduced_motion", False) for w in windows)
-    t_ms = 0 if reduced_motion else cfg.transition_ms
-    bw = cfg.border_width
-    eh_y = cfg.expanded_header_padding_y
-    ep = cfg.expanded_padding
-    bp_y = cfg.button_padding_y
-    bp_x = cfg.button_padding_x
+    screen = Gdk.Screen.get_default()
+    base_css_provider = Gtk.CssProvider()
+    override_css_provider = Gtk.CssProvider()
+    if screen is not None:
+        Gtk.StyleContext.add_provider_for_screen(
+            screen,
+            base_css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+        Gtk.StyleContext.add_provider_for_screen(
+            screen,
+            override_css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
 
-    def _bg_rgb_str() -> str:
-        raw = cfg.palette.get("bg00", "FAF4ED").strip().lstrip("#")
-        if len(raw) == 6:
-            try:
-                return f"{int(raw[0:2], 16)}, {int(raw[2:4], 16)}, {int(raw[4:6], 16)}"
-            except ValueError:
-                pass
-        return "250, 244, 237"
+    def _resolve_css_file_for_mode(mode: str) -> str | None:
+        explicit_mode_css = light_css_path if mode == "light" else dark_css_path
+        if explicit_mode_css and os.path.exists(explicit_mode_css):
+            return explicit_mode_css
+        if css_path and os.path.exists(css_path) and (
+            cfg.color_scheme == mode or (cfg.color_scheme == "auto" and mode == "light")
+        ):
+            return css_path
+        if config_path:
+            return None
+        env_mode_css = os.environ.get(
+            "FABRIC_ISLAND_LIGHT_CSS" if mode == "light" else "FABRIC_ISLAND_DARK_CSS"
+        )
+        if env_mode_css and os.path.exists(env_mode_css):
+            return env_mode_css
+        env_css = os.environ.get("FABRIC_ISLAND_CSS")
+        if env_css and os.path.exists(env_css) and (
+            cfg.color_scheme == mode or (cfg.color_scheme == "auto" and mode == "light")
+        ):
+            return env_css
+        return None
 
-    bg_rgb = _bg_rgb_str()
-    thumb_hex = resolve_slider_thumb_hex(cfg.palette)
-    slider_thumb_css = (
-        f"scale.card-slider slider, scale.ui-slider slider, "
-        f"scale#music-seek slider, scale#audio-stream-vol slider "
-        f"{{ background-color: #{thumb_hex}; }}\n"
-        if thumb_hex
-        else ""
-    )
-    per_shell_opacity_css = ""
-    for wid, tc in (
-        ("island", cfg.center),
-        ("notifications", cfg.notifications),
-        ("audio-visual", cfg.audio_visual),
-        ("columns", cfg.columns),
-        ("workspaces", cfg.workspaces),
-        ("services", cfg.services),
-        ("calendar", cfg.calendar_tab),
-    ):
-        if tc.opacity is not None:
-            per_shell_opacity_css += f"#{wid}-shell {{ background-color: rgba({bg_rgb}, {tc.opacity}); }}\n"
+    theme_state: dict[str, str] = {
+        "configured": cfg.color_scheme,
+        "scheme": cfg.color_scheme,
+        "mode": resolve_active_mode(cfg.color_scheme),
+    }
 
-    override_css = (
-        f"#compact-pill {{ min-height: {cfg.compact_content_height}px; }}\n"
-        f"#island-shell, .edge-tab-shell, .island-shell {{ background-color: rgba({bg_rgb}, {cfg.opacity}); border-width: 0; padding: 0; transition: background-color {t_ms}ms ease, border-color {t_ms}ms ease, color {t_ms}ms ease; }}\n"
-        f"{per_shell_opacity_css}"
-        f".widget-expanded-panel.edge-top {{ margin-top: {eh_y}px; padding-top: {ep}px; border-top-width: {bw}px; }}\n"
-        f".widget-expanded-panel.edge-bottom {{ margin-bottom: {eh_y}px; padding-bottom: {ep}px; border-bottom-width: {bw}px; }}\n"
-        f".widget-expanded-panel.edge-left {{ margin-left: {ep}px; padding-left: {ep}px; border-left-width: {bw}px; }}\n"
-        f".widget-expanded-panel.edge-right {{ margin-right: {ep}px; padding-right: {ep}px; border-right-width: {bw}px; }}\n"
-        f".ws-flyout-bar {{ margin-left: {ep}px; }}\n"
-        f".action-btn, .svc-btn, .win-btn, .ws-btn, .cal-day-btn, #music-art-box, .audio-art-box {{ transition: background-color {t_ms}ms ease, border-color {t_ms}ms ease, color {t_ms}ms ease; }}\n"
-        f".collapse-icon-btn, .audio-mute-btn, .section-header-row .panel-header {{ transition: color {t_ms}ms ease; }}\n"
-        f".action-btn {{ padding: {bp_y}px {bp_x}px; }}\n"
-        f".action-btn, #music-art-box, .audio-art-box, "
-        f".audio-stream-card, .notif-card, .cal-event-card, "
-        f".col-group.multi, .win-btn, .win-hover-preview, .win-preview-thumb, .ws-btn, "
-        f".svc-btn, .svc-card, .cal-day-btn, .ui-card {{ border-width: {bw}px; }}\n"
-        f".card-variant-media {{ border-width: 0px; }}\n"
-        f".card-variant-media.audio-stream-card {{ border-width: {bw}px; }}\n"
-        f".action-btn.compact-ctrl {{ padding: 1px 6px; min-height: 14px; }}\n"
-        f".notif-card, .cal-event-card {{ padding: 5px {cfg.card_padding}px; }}\n"
-        f".win-hover-preview, .svc-card, .ui-card {{ padding: {cfg.card_padding}px; }}\n"
-        f".card-variant-media {{ padding: 0px; }}\n"
-        f".audio-stream-card {{ padding: 6px {cfg.card_padding}px; }}\n"
-        f"#audio-divider, #section-divider, #visual-divider {{ min-height: {bw}px; }}\n"
-        f"#calendar-pane-divider {{ min-width: {bw}px; }}\n"
-        f"{slider_thumb_css}"
-    )
-    app.set_stylesheet_from_string(override_css, compile=False, append=True)
+    def _apply_theme_mode(mode: str) -> None:
+        norm = "dark" if mode == "dark" else "light"
+        theme_state["mode"] = norm
+        mode_theme = cfg.theme_for_mode(norm)
+        sem = resolve_semantic_colors(mode_theme.palette, mode_theme.colors)
+
+        css_file = _resolve_css_file_for_mode(norm)
+        if css_file is not None:
+            base_css_provider.load_from_path(css_file)
+        else:
+            base_css_provider.load_from_data(render_stylesheet(cfg, norm).encode("utf-8"))
+
+        override_css = build_override_css(cfg, norm, reduced_motion=reduced_motion)
+        override_css_provider.load_from_data(override_css.encode("utf-8"))
+
+        if calendar_module is not None:
+            calendar_module.set_palette(mode_theme.palette)
+        if audio_visual_module is not None:
+            audio_visual_module.set_theme_colors(
+                brightness_hex=sem["brightness"],
+                urgent_hex=sem["urgent"],
+            )
+        for win in windows:
+            shell = getattr(win, "shell", None)
+            if shell is not None:
+                shell.queue_draw()
+            if hasattr(win, "queue_draw"):
+                win.queue_draw()
+
+    _apply_theme_mode(theme_state["mode"])
+
+    def _on_system_theme_changed(mode: str) -> None:
+        if theme_state["scheme"] == "auto":
+            _apply_theme_mode(mode)
+
+    theme_monitor = SystemColorSchemeMonitor(_on_system_theme_changed)
+    theme_monitor.start()
+
+    @Application.action("theme")
+    def _theme_action(action: str = "status"):
+        act = (action or "status").strip().lower()
+        if act not in VALID_THEME_ACTIONS:
+            return json.dumps(
+                {
+                    "error": (
+                        f"Unknown theme action '{action}' "
+                        f"(choose from {', '.join(VALID_THEME_ACTIONS)})"
+                    )
+                }
+            )
+        if act == "status":
+            return json.dumps(theme_state, indent=2)
+
+        def _apply_from_action() -> bool:
+            if act == "toggle":
+                next_mode = "light" if theme_state["mode"] == "dark" else "dark"
+                theme_state["scheme"] = next_mode
+                _apply_theme_mode(next_mode)
+            elif act in ("light", "dark"):
+                theme_state["scheme"] = act
+                _apply_theme_mode(act)
+            elif act == "auto":
+                theme_state["scheme"] = "auto"
+                _apply_theme_mode(resolve_active_mode("auto"))
+            return False
+
+        GLib.idle_add(_apply_from_action)
+        return "ok"
 
     def _shutdown_all() -> None:
+        if theme_monitor is not None:
+            theme_monitor.shutdown()
         for win in windows:
             win.shutdown()
         if window_preview_service is not None:
@@ -696,6 +741,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_p = subparsers.add_parser("run", help="Run the Fabric daemon")
     run_p.add_argument("--config", default=None, help="Path to config.json")
     run_p.add_argument("--css", default=None, help="Path to generated GTK3 CSS")
+    run_p.add_argument("--light-css", default=None, help="Path to generated GTK3 CSS for light mode")
+    run_p.add_argument("--dark-css", default=None, help="Path to generated GTK3 CSS for dark mode")
     run_p.add_argument(
         "--start-visible",
         action="store_true",
@@ -766,6 +813,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Media control action",
     )
 
+    theme_p = subparsers.add_parser(
+        "theme",
+        help="Inspect or live-switch the active light/dark color scheme",
+    )
+    theme_p.add_argument(
+        "action",
+        nargs="?",
+        default="status",
+        choices=list(VALID_THEME_ACTIONS),
+        help="Theme action (status, light, dark, toggle, auto)",
+    )
+
     comp_p = subparsers.add_parser(
         "completions",
         help="Print shell completion script for bash, zsh, fish, or nushell",
@@ -821,7 +880,13 @@ def main(argv: list[str] | None = None) -> int:
     command = args.command
 
     if command == "run":
-        return _run_daemon(args.config, args.css, args.start_visible)
+        return _run_daemon(
+            args.config,
+            args.css,
+            args.start_visible,
+            light_css_path=args.light_css,
+            dark_css_path=args.dark_css,
+        )
 
     if command == "completions":
         print(generate_completion(args.shell), end="")
@@ -846,6 +911,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if command == "media":
         ok, msg = _invoke_running_action("media", [args.source, args.action])
+        if not ok:
+            print("fabric-island daemon is not running", file=sys.stderr)
+            return 1
+        if msg and msg != "ok":
+            print(msg)
+            if '"error"' in msg:
+                return 1
+        return 0
+
+    if command == "theme":
+        ok, msg = _invoke_running_action("theme", [args.action])
         if not ok:
             print("fabric-island daemon is not running", file=sys.stderr)
             return 1

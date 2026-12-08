@@ -50,7 +50,7 @@ card = UICard(
     variant="info",
     title="Firefox",
     subtitle="Playing audio",
-    accent_color="#408FF4",
+    accent_color="#56949F",
     actions=[UIButton(label="Mute", variant="compact", on_clicked=on_mute)],
 )
 ```
@@ -73,7 +73,7 @@ slider = UISlider(
     value=50.0,
     min_value=0.0,
     max_value=100.0,
-    colors=SliderColors(fill_color="#EFAE23"),
+    colors=SliderColors(fill_color="#EA9D34"),
     on_change=lambda v: set_brightness(int(round(v))),
 )
 ```

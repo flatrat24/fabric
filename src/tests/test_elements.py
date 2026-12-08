@@ -24,12 +24,12 @@ class UnifiedElementsTests(unittest.TestCase):
         short_btn = UIButton(
             label="▶",
             variant="compact",
-            style=ElementStyle(min_height=14, border_color="#408FF4"),
+            style=ElementStyle(min_height=14, border_color="#56949F"),
         )
         tall_btn = UIButton(
             label="03",
             variant="tile",
-            style=ElementStyle(min_height=34, min_width=34, border_color="#408FF4"),
+            style=ElementStyle(min_height=34, min_width=34, border_color="#56949F"),
         )
         self.assertTrue(short_btn.get_style_context().has_class("ui-btn"))
         self.assertTrue(tall_btn.get_style_context().has_class("ui-tile-btn"))
@@ -50,7 +50,7 @@ class UnifiedElementsTests(unittest.TestCase):
             max_value=100.0,
             colors=SliderColors(
                 trough_color="#DFDAD9",
-                fill_color="#408FF4",
+                fill_color="#56949F",
                 dimmed_fill_color="#9893A5",
                 knob_color="#575279",
                 icon_color="#575279",

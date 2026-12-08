@@ -62,15 +62,22 @@ Import `inputs.fabric.homeManagerModules.default`:
 
 ## 4. Standalone Package (`mkFabric`)
 
-Build a standalone wrapped package with custom config and palette:
+Build a standalone wrapped package with custom config and light/dark palettes:
 
 ```nix
 fabricPkg = inputs.fabric.fabricLib.${pkgs.stdenv.hostPlatform.system}.mkFabric {
-  palette = {
+  colorScheme = "auto";
+  light.palette = {
     bg00 = "FAF4ED";
     fg00 = "575279";
-    base04 = "408FF4";
-    base05 = "6352BF";
+    base04 = "56949F";
+    base05 = "907AA9";
+  };
+  dark.palette = {
+    bg00 = "232136";
+    fg00 = "E0DEF4";
+    base04 = "9CCFD8";
+    base05 = "C4A7E7";
   };
   config = {
     opacity = 0.94;

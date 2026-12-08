@@ -1182,6 +1182,11 @@ class CalendarModule(EdgeWidgetModule):
             clear_focus=pres.clear_focus,
         )
 
+    def set_palette(self, palette: dict[str, str]) -> None:
+        """Update calendar color palette and refresh displayed views."""
+        if self.provider is not None:
+            self.provider.set_palette(palette)
+
     def get_scroll_widget(self) -> Gtk.ScrolledWindow | None:
         return self.expanded_view.events_scroll if self.expanded_view is not None else None
 

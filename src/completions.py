@@ -42,6 +42,14 @@ MEDIA_ACTION_DESCRIPTIONS: dict[str, str] = {
     "preview": "Show temporary music popup without playback change",
 }
 
+THEME_ACTION_DESCRIPTIONS: dict[str, str] = {
+    "status": "Print active theme mode and scheme",
+    "light": "Switch live to light theme",
+    "dark": "Switch live to dark theme",
+    "toggle": "Toggle live between light and dark",
+    "auto": "Follow system light/dark preference",
+}
+
 SHELL_DESCRIPTIONS: dict[str, str] = {
     "bash": "Bash completion script",
     "zsh": "Zsh completion function",
@@ -62,6 +70,7 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "dismiss": "Dismiss active or latest notification",
     "restore": "Restore most recently dismissed notification",
     "media": "Control MPD or MPRIS playback",
+    "theme": "Inspect or live-switch light/dark theme",
     "completions": "Print shell completion script",
 }
 
@@ -70,6 +79,7 @@ EXPANDABLE_TARGETS = ("notifications", "audio-visual", "services", "calendar", "
 VALID_ACTIONS = tuple(ACTION_DESCRIPTIONS.keys())
 MEDIA_SOURCES = tuple(MEDIA_SOURCE_DESCRIPTIONS.keys())
 MEDIA_ACTIONS = tuple(MEDIA_ACTION_DESCRIPTIONS.keys())
+THEME_ACTIONS = tuple(THEME_ACTION_DESCRIPTIONS.keys())
 COMMANDS = tuple(COMMAND_DESCRIPTIONS.keys())
 
 
@@ -101,6 +111,7 @@ def generate_bash_completion() -> str:
     actions = _joined(VALID_ACTIONS)
     media_sources = _joined(MEDIA_SOURCES)
     media_actions = _joined(MEDIA_ACTIONS)
+    theme_actions = _joined(THEME_ACTIONS)
     shells = _joined(SUPPORTED_SHELLS)
 
     return f"""# bash completion for fabricctl
@@ -159,13 +170,13 @@ _fabricctl() {{
     case "$cmd" in
         run)
             case "$prev" in
-                --config|--css)
+                --config|--css|--light-css|--dark-css)
                     mapfile -t COMPREPLY < <(compgen -f -- "$cur")
                     return 0
                     ;;
             esac
             if [[ "$cur" == -* ]]; then
-                mapfile -t COMPREPLY < <(compgen -W "--config --css --start-visible -h --help" -- "$cur")
+                mapfile -t COMPREPLY < <(compgen -W "--config --css --light-css --dark-css --start-visible -h --help" -- "$cur")
             fi
             ;;
         status|preview|hide|toggle-preview)
@@ -244,6 +255,27 @@ _fabricctl() {{
                 fi
             fi
             ;;
+        theme)
+            if [[ "$cur" == -* ]]; then
+                mapfile -t COMPREPLY < <(compgen -W "-h --help" -- "$cur")
+            else
+                local pos_idx=0
+                local seen_cmd=0
+                for (( i=1; i < COMP_CWORD; i++ )); do
+                    local w="${{COMP_WORDS[i]}}"
+                    if (( seen_cmd )); then
+                        if [[ "$w" != -* ]]; then
+                            ((pos_idx++))
+                        fi
+                    elif [[ "$w" == "theme" ]]; then
+                        seen_cmd=1
+                    fi
+                done
+                if (( pos_idx == 0 )); then
+                    mapfile -t COMPREPLY < <(compgen -W "{theme_actions}" -- "$cur")
+                fi
+            fi
+            ;;
         close-popups|dismiss|restore)
             if [[ "$cur" == -* ]]; then
                 mapfile -t COMPREPLY < <(compgen -W "-h --help" -- "$cur")
@@ -264,6 +296,7 @@ def generate_zsh_completion() -> str:
     action_entries = _zsh_items(VALID_ACTIONS, ACTION_DESCRIPTIONS)
     media_src_entries = _zsh_items(MEDIA_SOURCES, MEDIA_SOURCE_DESCRIPTIONS)
     media_act_entries = _zsh_items(MEDIA_ACTIONS, MEDIA_ACTION_DESCRIPTIONS)
+    theme_act_entries = _zsh_items(THEME_ACTIONS, THEME_ACTION_DESCRIPTIONS)
     shell_entries = _zsh_items(SUPPORTED_SHELLS, SHELL_DESCRIPTIONS)
 
     return f"""#compdef fabricctl
@@ -332,6 +365,14 @@ _fabricctl_media_action() {{
     _describe -t media-actions 'media action' actions
 }}
 
+_fabricctl_theme_action() {{
+    local -a actions
+    actions=(
+{theme_act_entries}
+    )
+    _describe -t theme-actions 'theme action' actions
+}}
+
 _fabricctl_shells() {{
     local -a shells
     shells=(
@@ -366,6 +407,8 @@ _fabricctl() {{
                         '(-h --help)'{{-h,--help}}'[Show help message]' \\
                         '--config[Path to config.json]:config file:_files -g "*.json(-.)"' \\
                         '--css[Path to generated GTK3 CSS]:css file:_files -g "*.css(-.)"' \\
+                        '--light-css[Path to generated light GTK3 CSS]:css file:_files -g "*.css(-.)"' \\
+                        '--dark-css[Path to generated dark GTK3 CSS]:css file:_files -g "*.css(-.)"' \\
                         '--start-visible[Reveal compact center island on startup]'
                     ;;
                 status|preview|hide|toggle-preview)
@@ -388,6 +431,11 @@ _fabricctl() {{
                         '(-h --help)'{{-h,--help}}'[Show help message]' \\
                         '1:source:_fabricctl_media_source' \\
                         '2:action:_fabricctl_media_action'
+                    ;;
+                theme)
+                    _arguments \\
+                        '(-h --help)'{{-h,--help}}'[Show help message]' \\
+                        '1:action:_fabricctl_theme_action'
                     ;;
                 completions)
                     _arguments \\
@@ -463,6 +511,8 @@ def generate_fish_completion() -> str:
             "complete -c fabricctl -n '__fish_seen_subcommand_from run' -s h -l help -d 'Show help message'",
             "complete -c fabricctl -n '__fish_seen_subcommand_from run' -l config -r -F -d 'Path to config.json'",
             "complete -c fabricctl -n '__fish_seen_subcommand_from run' -l css -r -F -d 'Path to generated GTK3 CSS'",
+            "complete -c fabricctl -n '__fish_seen_subcommand_from run' -l light-css -r -F -d 'Path to generated GTK3 CSS for light mode'",
+            "complete -c fabricctl -n '__fish_seen_subcommand_from run' -l dark-css -r -F -d 'Path to generated GTK3 CSS for dark mode'",
             "complete -c fabricctl -n '__fish_seen_subcommand_from run' -l start-visible -d 'Reveal compact center island on startup'",
             "",
             "# Widget target commands",
@@ -527,6 +577,18 @@ def generate_fish_completion() -> str:
         )
 
     lines.append("")
+    lines.append("# theme")
+    lines.append(
+        "complete -c fabricctl -n '__fish_seen_subcommand_from theme' -s h -l help -d 'Show help message'"
+    )
+    for act in THEME_ACTIONS:
+        desc = THEME_ACTION_DESCRIPTIONS[act].replace("'", "\\'")
+        lines.append(
+            "complete -c fabricctl -n '__fish_seen_subcommand_from theme; and test (__fabricctl_subcommand_arg_count theme) -eq 0' "
+            f"-f -a '{act}' -d '{desc}'"
+        )
+
+    lines.append("")
     lines.append("# completions")
     lines.append(
         "complete -c fabricctl -n '__fish_seen_subcommand_from completions' -s h -l help -d 'Show help message'"
@@ -556,6 +618,7 @@ def generate_nushell_completion() -> str:
     action_rows = _nu_records(VALID_ACTIONS, ACTION_DESCRIPTIONS)
     media_src_rows = _nu_records(MEDIA_SOURCES, MEDIA_SOURCE_DESCRIPTIONS)
     media_act_rows = _nu_records(MEDIA_ACTIONS, MEDIA_ACTION_DESCRIPTIONS)
+    theme_act_rows = _nu_records(THEME_ACTIONS, THEME_ACTION_DESCRIPTIONS)
     shell_rows = _nu_records(SUPPORTED_SHELLS, SHELL_DESCRIPTIONS)
 
     return f"""# Nushell completions for fabricctl
@@ -591,6 +654,12 @@ def "nu-complete fabricctl media action" [] {{
     ]
 }}
 
+def "nu-complete fabricctl theme action" [] {{
+    [
+{theme_act_rows}
+    ]
+}}
+
 def "nu-complete fabricctl shells" [] {{
     [
 {shell_rows}
@@ -605,10 +674,12 @@ export extern "fabricctl" [
 
 # Run the Fabric daemon
 export extern "fabricctl run" [
-    --config: path   # Path to config.json
-    --css: path      # Path to generated GTK3 CSS
-    --start-visible  # Reveal compact center island on startup
-    --help(-h)       # Show help message
+    --config: path     # Path to config.json
+    --css: path        # Path to generated GTK3 CSS
+    --light-css: path  # Path to generated GTK3 CSS for light mode
+    --dark-css: path   # Path to generated GTK3 CSS for dark mode
+    --start-visible    # Reveal compact center island on startup
+    --help(-h)         # Show help message
 ]
 
 # Inspect or control widgets (tab WIDGET... ACTION)
@@ -673,6 +744,12 @@ export extern "fabricctl media" [
     source: string@"nu-complete fabricctl media source"  # Media source
     action: string@"nu-complete fabricctl media action"  # Media control action
     --help(-h)                                           # Show help message
+]
+
+# Inspect or live-switch the active light/dark color scheme
+export extern "fabricctl theme" [
+    action?: string@"nu-complete fabricctl theme action"  # Theme action (status, light, dark, toggle, auto)
+    --help(-h)                                            # Show help message
 ]
 
 # Print shell completion script

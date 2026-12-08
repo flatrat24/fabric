@@ -1,4 +1,4 @@
-/* Fabric Island Design Language Theme (matches src/style.css.in + nix/defaults.nix) */
+/* Fabric Island Design Language Theme (Rosé Pine Dawn light & Rosé Pine Moon dark) */
 
 :root,
 [data-theme="goyo-light"] {
@@ -6,25 +6,25 @@
     --fi-bg01: #FFFAF3;
     --fi-bg02: #F2E9E1;
     --fi-fg00: #575279;
-    --fi-fg01: #9893A5;
+    --fi-fg01: #797593;
     --fi-fg02: #393552;
     --fi-grey00: #DFDAD9;
     --fi-grey01: #F4EDE8;
     --fi-grey02: #CECACD;
     --fi-hover-gray: rgba(206, 202, 205, 0.42);
-    --fi-base01: #A01A40;
-    --fi-base02: #4C9344;
-    --fi-base03: #EFAE23;
-    --fi-base04: #408FF4;
-    --fi-base05: #6352BF;
+    --fi-base01: #B4637A;
+    --fi-base02: #286983;
+    --fi-base03: #EA9D34;
+    --fi-base04: #56949F;
+    --fi-base05: #907AA9;
 
     --color-base-100: #FAF4ED;
     --color-base-200: #FFFAF3;
     --color-base-300: #F2E9E1;
     --color-base-content: #575279;
-    --color-primary: #408FF4;
-    --color-secondary: #6352BF;
-    --color-accent: #4C9344;
+    --color-primary: #56949F;
+    --color-secondary: #907AA9;
+    --color-accent: #286983;
     --color-neutral: #DFDAD9;
     --goyo-bg-from: #FAF4ED;
     --goyo-bg-to: #FAF4ED;
@@ -33,37 +33,37 @@
     --goyo-hero-to: #FAF4ED;
 }
 
-/* Dark mode flips bg and fg and maps accents to bright readable Meadow / Rosé Pine dark tokens */
+/* Dark mode maps surfaces and accents to Rosé Pine Moon */
 [data-theme="goyo-dark"] {
-    --fi-bg00: #393552;
-    --fi-bg01: #443F5E;
-    --fi-bg02: #575279;
-    --fi-fg00: #FAF4ED;
-    --fi-fg01: #DFDAD9;
-    --fi-fg02: #FFFAF3;
-    --fi-grey00: #6C668E;
-    --fi-grey01: #4B4666;
-    --fi-grey02: #9893A5;
-    --fi-hover-gray: rgba(206, 202, 205, 0.22);
-    --fi-base01: #D83F5D;
-    --fi-base02: #89BA40;
-    --fi-base03: #F9CD3D;
-    --fi-base04: #7DD1F7;
-    --fi-base05: #BB8ECF;
+    --fi-bg00: #232136;
+    --fi-bg01: #2A273F;
+    --fi-bg02: #393552;
+    --fi-fg00: #E0DEF4;
+    --fi-fg01: #908CAA;
+    --fi-fg02: #FAF4ED;
+    --fi-grey00: #44415A;
+    --fi-grey01: #2A283E;
+    --fi-grey02: #56526E;
+    --fi-hover-gray: rgba(86, 82, 110, 0.42);
+    --fi-base01: #EB6F92;
+    --fi-base02: #3E8FB0;
+    --fi-base03: #F6C177;
+    --fi-base04: #9CCFD8;
+    --fi-base05: #C4A7E7;
 
-    --color-base-100: #393552;
-    --color-base-200: #443F5E;
-    --color-base-300: #575279;
-    --color-base-content: #FAF4ED;
-    --color-primary: #7DD1F7;
-    --color-secondary: #BB8ECF;
-    --color-accent: #89BA40;
-    --color-neutral: #6C668E;
-    --goyo-bg-from: #393552;
-    --goyo-bg-to: #393552;
-    --goyo-hero-from: #393552;
-    --goyo-hero-mid: #575279;
-    --goyo-hero-to: #393552;
+    --color-base-100: #232136;
+    --color-base-200: #2A273F;
+    --color-base-300: #393552;
+    --color-base-content: #E0DEF4;
+    --color-primary: #9CCFD8;
+    --color-secondary: #C4A7E7;
+    --color-accent: #3E8FB0;
+    --color-neutral: #44415A;
+    --goyo-bg-from: #232136;
+    --goyo-bg-to: #232136;
+    --goyo-hero-from: #232136;
+    --goyo-hero-mid: #393552;
+    --goyo-hero-to: #232136;
 }
 
 /* Global typography & flat widget surfaces */
@@ -756,7 +756,7 @@ pre code,
     filter: none !important;
 }
 
-/* Boost dark syntax colors for comfortable readability on #443F5E */
+/* Boost dark syntax colors for comfortable readability on Rosé Pine Moon */
 [data-theme="goyo-dark"] .z-d-code,
 [data-theme="goyo-dark"] pre code {
     color: var(--fi-fg02) !important;

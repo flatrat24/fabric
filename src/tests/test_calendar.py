@@ -44,17 +44,17 @@ def _ics_wrap(body: str) -> str:
 class CalendarServiceTests(unittest.TestCase):
     def test_khal_color_resolution_and_theme_palette(self):
         palette = {
-            "base01": "A01A40",
-            "base02": "4C9344",
-            "base04": "408FF4",
-            "base05": "6352BF",
+            "base01": "B4637A",
+            "base02": "286983",
+            "base04": "56949F",
+            "base05": "907AA9",
         }
-        self.assertEqual(resolve_calendar_color("dark green", palette=palette), "#4C9344")
-        self.assertEqual(resolve_calendar_color("dark blue", palette=palette), "#408FF4")
-        self.assertEqual(resolve_calendar_color("dark red", palette=palette), "#A01A40")
-        self.assertEqual(resolve_calendar_color("dark magenta", palette=palette), "#6352BF")
+        self.assertEqual(resolve_calendar_color("dark green", palette=palette), "#286983")
+        self.assertEqual(resolve_calendar_color("dark blue", palette=palette), "#56949F")
+        self.assertEqual(resolve_calendar_color("dark red", palette=palette), "#B4637A")
+        self.assertEqual(resolve_calendar_color("dark magenta", palette=palette), "#907AA9")
         self.assertEqual(resolve_calendar_color("#12ab34", palette=palette), "#12AB34")
-        self.assertEqual(resolve_calendar_color("base02", palette=palette), "#4C9344")
+        self.assertEqual(resolve_calendar_color("base02", palette=palette), "#286983")
 
     def test_four_week_monday_bounds_and_scroll_offsets(self):
         # 2026-12-02 is a Wednesday; Monday of that week is 2026-11-30
@@ -138,15 +138,15 @@ class CalendarServiceTests(unittest.TestCase):
                 directory=str(root),
                 ignore_hidden_dirs=True,
                 category_colors={"personal": "dark green", "work": "dark blue"},
-                palette={"base02": "4C9344", "base04": "408FF4"},
+                palette={"base02": "286983", "base04": "56949F"},
             )
             repo = CalendarRepository(cfg)
             snap = repo.build_snapshot(now=now, week_offset=0)
 
             self.assertTrue(snap.directory_exists)
             self.assertEqual(sorted(snap.calendar_colors.keys()), ["personal", "work"])
-            self.assertEqual(snap.calendar_colors["personal"], "#4C9344")
-            self.assertEqual(snap.calendar_colors["work"], "#408FF4")
+            self.assertEqual(snap.calendar_colors["personal"], "#286983")
+            self.assertEqual(snap.calendar_colors["work"], "#56949F")
 
             self.assertEqual([e.summary for e in snap.current_events], ["Team Standup"])
             self.assertIsNotNone(snap.next_event)
