@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
+import shutil
+import subprocess
+import threading
 from typing import Any, Callable
 
 import gi
@@ -40,20 +44,37 @@ def hex_to_rgb_str(raw_hex: Any, default: str = "250, 244, 237") -> str:
     return f"{int(h[0:2], 16)}, {int(h[2:4], 16)}, {int(h[4:6], 16)}"
 
 
+def _hex_luma(raw_hex: str) -> int:
+    return 299 * int(raw_hex[0:2], 16) + 587 * int(raw_hex[2:4], 16) + 114 * int(raw_hex[4:6], 16)
+
+
 def resolve_slider_thumb_hex(palette: dict[str, str]) -> str | None:
-    """Return `bg00` in light palettes and `fg00` in dark palettes (without leading `#`)."""
-    if "bg00" not in palette and "fg00" not in palette:
+    """Return the highest-contrast foreground (`fg02` or `fg00`) against `bg00` (without `#`)."""
+    if not palette or ("bg00" not in palette and "fg00" not in palette and "fg02" not in palette):
         return None
-    bg_raw = palette.get("bg00", "FAF4ED").strip().lstrip("#")
-    fg_raw = palette.get("fg00", "575279").strip().lstrip("#")
-    if len(bg_raw) != 6 or len(fg_raw) != 6:
+    bg_raw = normalize_hex(palette.get("bg00"), default="")
+    if not bg_raw:
         return None
-    try:
-        bg_luma = 299 * int(bg_raw[0:2], 16) + 587 * int(bg_raw[2:4], 16) + 114 * int(bg_raw[4:6], 16)
-        fg_luma = 299 * int(fg_raw[0:2], 16) + 587 * int(fg_raw[2:4], 16) + 114 * int(fg_raw[4:6], 16)
-    except ValueError:
+    candidates = [
+        normalize_hex(palette.get(key), default="")
+        for key in ("fg02", "fg00")
+        if key in palette and palette.get(key)
+    ]
+    candidates = [c for c in candidates if c]
+    if not candidates:
         return None
-    return fg_raw if bg_luma < fg_luma else bg_raw
+    bg_luma = _hex_luma(bg_raw)
+    return max(candidates, key=lambda c: abs(_hex_luma(c) - bg_luma))
+
+
+def resolve_slider_thumb_hover_hex(thumb_hex: str) -> str:
+    """Return a darker variant of `thumb_hex` (without `#`) for hovered slider thumbs."""
+    norm = normalize_hex(thumb_hex, default="393552")
+    pct = 50 if _hex_luma(norm) < 128000 else 65
+    r = (int(norm[0:2], 16) * pct) // 100
+    g = (int(norm[2:4], 16) * pct) // 100
+    b = (int(norm[4:6], 16) * pct) // 100
+    return f"{r:02X}{g:02X}{b:02X}"
 
 
 def resolve_semantic_colors(
@@ -84,7 +105,8 @@ def render_stylesheet(cfg: IslandConfig, mode: str) -> str:
     fg02 = normalize_hex(palette.get("fg02"), default=DEFAULT_LIGHT_PALETTE["fg02"])
     grey00 = normalize_hex(palette.get("grey00"), default=DEFAULT_LIGHT_PALETTE["grey00"])
     grey02 = normalize_hex(palette.get("grey02"), default=DEFAULT_LIGHT_PALETTE["grey02"])
-    slider_thumb = resolve_slider_thumb_hex(palette) or bg00
+    slider_thumb = resolve_slider_thumb_hex(palette) or fg02
+    slider_thumb_hover = resolve_slider_thumb_hover_hex(slider_thumb)
 
     replacements = {
         "@bg00@": bg00,
@@ -96,6 +118,7 @@ def render_stylesheet(cfg: IslandConfig, mode: str) -> str:
         "@fg01@": fg01,
         "@fg02@": fg02,
         "@slider_thumb@": slider_thumb,
+        "@slider_thumb_hover@": slider_thumb_hover,
         "@grey00@": grey00,
         "@grey02@": grey02,
         "@grey02_rgb@": hex_to_rgb_str(grey02),
@@ -135,11 +158,36 @@ def build_override_css(cfg: IslandConfig, mode: str, *, reduced_motion: bool = F
     bp_x = cfg.button_padding_x
 
     bg_rgb = hex_to_rgb_str(theme.palette.get("bg00", "FAF4ED"))
+    sem = resolve_semantic_colors(theme.palette, theme.colors)
+    hover_rgb = hex_to_rgb_str(sem["hover"])
+    active_hex = sem["active"]
     thumb_hex = resolve_slider_thumb_hex(theme.palette)
+    thumb_hover_hex = resolve_slider_thumb_hover_hex(thumb_hex) if thumb_hex else None
     slider_thumb_css = (
         f"scale.card-slider slider, scale.ui-slider slider, "
         f"scale#music-seek slider, scale#audio-stream-vol slider "
-        f"{{ background-color: #{thumb_hex}; }}\n"
+        f"{{ background-image: none; background-color: #{thumb_hex}; box-shadow: 0 0 0 1.5px rgba({bg_rgb}, 1.0); transition: background-color {t_ms}ms ease; }}\n"
+        f"scale.card-slider:hover slider, scale.card-slider slider:hover, "
+        f"scale.ui-slider:hover slider, scale.ui-slider slider:hover, "
+        f"scale#music-seek:hover slider, scale#music-seek slider:hover, "
+        f"scale#audio-stream-vol:hover slider, scale#audio-stream-vol slider:hover "
+        f"{{ background-image: none; background-color: #{thumb_hover_hex}; }}\n"
+        f"scale.ui-slider.dimmed slider, scale.audio-vol.muted slider, "
+        f"scale#audio-stream-vol.dimmed slider, scale#audio-stream-vol.muted slider "
+        f"{{ background-color: rgba({hover_rgb}, 0.35); box-shadow: none; }}\n"
+        f"scale.card-slider:active slider, scale.card-slider slider:active, scale.card-slider.dragging slider, "
+        f"scale.ui-slider:active slider, scale.ui-slider slider:active, scale.ui-slider.dragging slider, "
+        f"scale#music-seek:active slider, scale#music-seek slider:active, scale#music-seek.dragging slider, "
+        f"scale#audio-stream-vol:active slider, scale#audio-stream-vol slider:active, scale#audio-stream-vol.dragging slider, "
+        f"scale.ui-slider.dimmed:active slider, scale.ui-slider.dimmed slider:active, scale.ui-slider.dimmed.dragging slider, "
+        f"scale.audio-vol.muted:active slider, scale.audio-vol.muted slider:active, scale.audio-vol.muted.dragging slider, "
+        f"scale#audio-stream-vol.dimmed:active slider, scale#audio-stream-vol.dimmed slider:active, scale#audio-stream-vol.dimmed.dragging slider, "
+        f"scale#audio-stream-vol.muted:active slider, scale#audio-stream-vol.muted slider:active, scale#audio-stream-vol.muted.dragging slider "
+        f"{{ background-image: none; background-color: #{active_hex}; box-shadow: 0 0 0 1.5px rgba({bg_rgb}, 1.0); }}\n"
+        f".fabric-scroll scrollbar slider:active, #audio-scroll scrollbar slider:active, "
+        f"#notif-scroll scrollbar slider:active, #services-scroll scrollbar slider:active, "
+        f"#calendar-events-scroll scrollbar slider:active, #calendar-grid-scroll scrollbar slider:active "
+        f"{{ background-color: #{active_hex}; }}\n"
         if thumb_hex
         else ""
     )
@@ -255,6 +303,86 @@ def resolve_active_mode(configured_scheme: str, system_scheme: str | None = None
         return norm
     sys_mode = str(system_scheme or detect_system_color_scheme()).strip().lower()
     return "dark" if sys_mode == "dark" else "light"
+
+
+def _read_moronix_theme_state() -> str | None:
+    state_base = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
+    for path in (state_base / "moronix" / "theme", Path("/etc/moronix/theme")):
+        try:
+            if path.is_file():
+                val = path.read_text(encoding="utf-8").strip().lower()
+                if val in ("light", "dark"):
+                    return val
+        except Exception:
+            continue
+    return None
+
+
+def sync_moronix_theme(next_mode: str, *, current_mode: str | None = None) -> bool:
+    """Invoke moronix `theme-toggle` or `theme-set` asynchronously when available."""
+    target = "dark" if str(next_mode).strip().lower() == "dark" else "light"
+    toggle_bin = shutil.which("theme-toggle")
+    set_bin = shutil.which("theme-set") or shutil.which("set-theme")
+    if not toggle_bin and not set_bin:
+        return False
+
+    recorded = _read_moronix_theme_state()
+    cur_norm = str(current_mode or "").strip().lower()
+    cur = cur_norm if cur_norm in ("light", "dark") else None
+
+    try:
+        if toggle_bin and recorded is not None and cur is not None and recorded == cur:
+            subprocess.Popen(
+                [toggle_bin],
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+
+        if set_bin:
+            def _run_set() -> None:
+                niri_bin = shutil.which("niri")
+                if niri_bin and os.environ.get("NIRI_SOCKET"):
+                    try:
+                        subprocess.run(
+                            [niri_bin, "msg", "action", "do-screen-transition", "--delay-ms", "350"],
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=1.0,
+                            check=False,
+                        )
+                    except Exception:
+                        pass
+                try:
+                    subprocess.run(
+                        [set_bin, target],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=10.0,
+                        check=False,
+                    )
+                except Exception:
+                    pass
+
+            threading.Thread(target=_run_set, daemon=True).start()
+            return True
+
+        if toggle_bin:
+            subprocess.Popen(
+                [toggle_bin],
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+    except Exception:
+        return False
+    return False
 
 
 class SystemColorSchemeMonitor:

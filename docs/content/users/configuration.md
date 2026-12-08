@@ -32,7 +32,7 @@ All defaults live in `nix/defaults.nix`, schemas in `nix/options.nix`, and parse
 | `hoverDelayMs` | `120` | Delay before hover opens preview |
 | `leaveDelayMs` | `200` | Delay before unhover closes preview |
 | `edgeMargin` | `12` | Minimum distance from screen corners |
-| `ellipsizedTextScroll` | `"always"` | Marquee scroll mode: `"always"`, `"hover"`, or `"never"` |
+| `ellipsizedTextScroll` | `"hover"` | Marquee scroll mode: `"always"`, `"hover"`, or `"never"` |
 | `batteryWarningThreshold` | `20` | Warning battery percentage |
 | `batteryCriticalThreshold` | `10` | Critical battery percentage |
 | `notificationMode` | `"auto"` | `"auto"`, `"daemon"`, or `"monitor"` |

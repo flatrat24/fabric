@@ -156,6 +156,8 @@ class SystemControlsView(Box):
         initial_volume: tuple[int, bool] | None,
         on_set_volume: Callable[[int], None],
         on_toggle_mute: Callable[[], None],
+        initial_theme_mode: str = "light",
+        on_toggle_theme: Callable[[], None] | None = None,
     ):
         super().__init__(
             name="av-system-controls",
@@ -166,12 +168,15 @@ class SystemControlsView(Box):
         self._on_set_brightness = on_set_brightness
         self._on_set_volume = on_set_volume
         self._on_toggle_mute = on_toggle_mute
+        self._on_toggle_theme = on_toggle_theme
+        self._theme_mode = "dark" if str(initial_theme_mode).strip().lower() == "dark" else "light"
 
         self.brightness_row: Box | None = None
         self.brightness_slider: UISlider | None = None
         self.brightness_pct_lbl: UIText | None = None
         if has_backlight:
             pct = 100 if initial_brightness is None else max(0, min(100, int(initial_brightness)))
+            is_dark = self._theme_mode == "dark"
             self.brightness_slider = UISlider(
                 orientation="h",
                 value=float(pct),
@@ -179,8 +184,10 @@ class SystemControlsView(Box):
                 max_value=100.0,
                 step=5.0,
                 colors=SliderColors(fill_color="#EA9D34"),
-                icon="\uf185",
-                icon_tooltip="display brightness",
+                icon="\uf186" if is_dark else "\uf185",
+                icon_tooltip="switch to light mode" if is_dark else "switch to dark mode",
+                icon_accessible_name="toggle dark and light mode",
+                on_icon_click=self._handle_theme_toggle_click,
                 on_change=lambda v: self._handle_brightness_slider(v),
                 on_release=lambda v: self._handle_brightness_slider(v),
                 scale_name="display-brightness-slider",
@@ -231,6 +238,21 @@ class SystemControlsView(Box):
         if self.brightness_slider is not None:
             norm = hex_color if str(hex_color).startswith("#") else f"#{hex_color}"
             self.brightness_slider.set_colors(SliderColors(fill_color=norm))
+
+    def update_theme_mode(self, mode: str) -> None:
+        """Update the brightness icon to reflect active light (sun) or dark (moon) mode."""
+        norm = "dark" if str(mode).strip().lower() == "dark" else "light"
+        self._theme_mode = norm
+        if self.brightness_slider is not None:
+            is_dark = norm == "dark"
+            self.brightness_slider.set_icon(
+                "\uf186" if is_dark else "\uf185",
+                tooltip="switch to light mode" if is_dark else "switch to dark mode",
+            )
+
+    def _handle_theme_toggle_click(self) -> None:
+        if self._on_toggle_theme is not None:
+            self._on_toggle_theme()
 
     def _handle_brightness_slider(self, value: float) -> None:
         pct = max(0, min(100, int(round(value))))
@@ -798,6 +820,7 @@ class AudioVisualModule(EdgeWidgetModule):
         feedback: FeedbackWatcher | None = None,
         notif_service: NotificationService | None = None,
         preview_service: WindowPreviewService | None = None,
+        on_toggle_theme: Callable[[], None] | None = None,
     ):
         self._ctx: ModuleContext | None = None
         self.mpris_service = mpris_service
@@ -806,6 +829,8 @@ class AudioVisualModule(EdgeWidgetModule):
         self.feedback = feedback
         self.notif_service = notif_service
         self._preview_service = preview_service
+        self._on_toggle_theme = on_toggle_theme
+        self._theme_mode = "light"
         self._is_expanded = False
         self.display_service: DisplayService | None = None
 
@@ -837,6 +862,16 @@ class AudioVisualModule(EdgeWidgetModule):
             self.notif_service = notif_service
         self.sync_sections()
 
+    def set_theme_toggle_callback(self, callback: Callable[[], None] | None) -> None:
+        """Bind a theme toggle callback invoked by the brightness icon button."""
+        self._on_toggle_theme = callback
+        if self.system_controls_view is not None:
+            self.system_controls_view._on_toggle_theme = callback
+
+    def _handle_theme_toggle(self) -> None:
+        if self._on_toggle_theme is not None:
+            self._on_toggle_theme()
+
     def _ensure_system_controls(self) -> SystemControlsView:
         if self.system_controls_view is None:
             has_bl = self.feedback.has_backlight if self.feedback is not None else False
@@ -849,6 +884,8 @@ class AudioVisualModule(EdgeWidgetModule):
                 initial_volume=init_vol,
                 on_set_volume=self._set_system_volume,
                 on_toggle_mute=self._toggle_system_mute,
+                initial_theme_mode=self._theme_mode,
+                on_toggle_theme=self._handle_theme_toggle,
             )
         return self.system_controls_view
 
@@ -1166,8 +1203,18 @@ class AudioVisualModule(EdgeWidgetModule):
             title=stream.description,
         )
 
-    def set_theme_colors(self, *, brightness_hex: str | None = None, urgent_hex: str | None = None) -> None:
-        """Apply active theme accent colors to dynamic sliders and recording indicator."""
+    def set_theme_colors(
+        self,
+        *,
+        brightness_hex: str | None = None,
+        urgent_hex: str | None = None,
+        mode: str | None = None,
+    ) -> None:
+        """Apply active theme accent colors and mode icon to dynamic controls and recording indicator."""
+        if mode is not None:
+            self._theme_mode = "dark" if str(mode).strip().lower() == "dark" else "light"
+            if self.system_controls_view is not None:
+                self.system_controls_view.update_theme_mode(self._theme_mode)
         if brightness_hex and self.system_controls_view is not None:
             self.system_controls_view.update_brightness_color(brightness_hex)
         if urgent_hex and self.visual_display_view is not None:
@@ -1175,6 +1222,20 @@ class AudioVisualModule(EdgeWidgetModule):
             self.visual_display_view._rec_dot_color = norm
             for card in self.visual_display_view.display_cards.values():
                 card.rec_dot.set_color(norm)
+
+    @staticmethod
+    def _paused_output_stream_ids(
+        mpris_state: MprisState,
+        mpris_stream: AudioOutputStream | None,
+        mpd_state: MpdState,
+        mpd_stream: AudioOutputStream | None,
+    ) -> frozenset[int]:
+        paused_ids: set[int] = set()
+        if mpris_state.has_player and mpris_state.playback_status != "Playing" and mpris_stream is not None:
+            paused_ids.add(mpris_stream.stream_id)
+        if mpd_state.active and mpd_state.playback_status != "Playing" and mpd_stream is not None:
+            paused_ids.add(mpd_stream.stream_id)
+        return frozenset(paused_ids)
 
     def _on_section_collapsed_changed(self) -> None:
         self._sync_live_previews()
@@ -1198,15 +1259,19 @@ class AudioVisualModule(EdgeWidgetModule):
         all_streams = self.audio_outputs_service.get_all_streams() if self.audio_outputs_service is not None else ()
         active_streams = self.audio_outputs_service.get_streams() if self.audio_outputs_service is not None else ()
 
+        mpris_stream = self._audio_stream_for_mpris(mpris_state, all_streams)
+        mpd_stream = self._audio_stream_for_mpd(mpd_state, all_streams)
+        paused_ids = self._paused_output_stream_ids(mpris_state, mpris_stream, mpd_state, mpd_stream)
+
         self.player_view.refresh(
             mpris_state,
-            audio_stream=self._audio_stream_for_mpris(mpris_state, all_streams),
+            audio_stream=mpris_stream,
         )
         self.mpd_view.refresh(
             mpd_state,
-            audio_stream=self._audio_stream_for_mpd(mpd_state, all_streams),
+            audio_stream=mpd_stream,
         )
-        self.audio_outputs_view.refresh(active_streams)
+        self.audio_outputs_view.refresh(active_streams, paused_stream_ids=paused_ids)
 
         show_mpd = mpd_state.active
         show_mpris = mpris_state.has_player or (not show_mpd and not active_streams)
@@ -1304,14 +1369,17 @@ class AudioVisualModule(EdgeWidgetModule):
             active_streams = self.audio_outputs_service.get_streams()
             if self.preview_view is not None and self.preview_view.refresh(active_streams) and self._ctx is not None:
                 self._ctx.schedule_size_sync()
+            mpris_st = self.mpris_service.refresh_position() if self.mpris_service is not None else MprisState()
+            mpd_st = self.mpd_service.refresh_position() if self.mpd_service is not None else MpdState()
+            mpris_stream = self._audio_stream_for_mpris(mpris_st, all_streams)
+            mpd_stream = self._audio_stream_for_mpd(mpd_st, all_streams)
             if self.player_view is not None and self.player_view.get_visible() and self.mpris_service is not None:
-                st = self.mpris_service.refresh_position()
-                self.player_view.refresh(st, audio_stream=self._audio_stream_for_mpris(st, all_streams))
+                self.player_view.refresh(mpris_st, audio_stream=mpris_stream)
             if self.mpd_view is not None and self.mpd_view.get_visible() and self.mpd_service is not None:
-                st = self.mpd_service.refresh_position()
-                self.mpd_view.refresh(st, audio_stream=self._audio_stream_for_mpd(st, all_streams))
+                self.mpd_view.refresh(mpd_st, audio_stream=mpd_stream)
             if self.audio_outputs_view is not None:
-                self.audio_outputs_view.refresh(active_streams)
+                paused_ids = self._paused_output_stream_ids(mpris_st, mpris_stream, mpd_st, mpd_stream)
+                self.audio_outputs_view.refresh(active_streams, paused_stream_ids=paused_ids)
 
     def on_collapse_to_bump(self) -> None:
         self._is_expanded = False

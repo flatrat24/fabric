@@ -11,7 +11,7 @@ rec {
   notificationMode = "auto";
   suppressPopupsWhenExternalDaemon = true;
   reducedMotion = null;
-  ellipsizedTextScroll = "always";
+  ellipsizedTextScroll = "hover";
   batteryWarningThreshold = 20;
   batteryCriticalThreshold = 10;
 

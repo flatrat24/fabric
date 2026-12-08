@@ -116,9 +116,18 @@ def _hex_luma(h: str) -> int:
 
 
 def _slider_thumb_hex(palette: dict[str, str]) -> str:
-    bg00 = palette["bg00"].strip().lstrip("#")
-    fg00 = palette["fg00"].strip().lstrip("#")
-    return fg00 if _hex_luma(bg00) < _hex_luma(fg00) else bg00
+    bg_luma = _hex_luma(palette["bg00"])
+    candidates = [palette[k].strip().lstrip("#") for k in ("fg02", "fg00") if k in palette]
+    return max(candidates, key=lambda c: abs(_hex_luma(c) - bg_luma))
+
+
+def _slider_thumb_hover_hex(thumb_hex: str) -> str:
+    h = thumb_hex.strip().lstrip("#")
+    pct = 50 if _hex_luma(h) < 128000 else 65
+    r = (int(h[0:2], 16) * pct) // 100
+    g = (int(h[2:4], 16) * pct) // 100
+    b = (int(h[4:6], 16) * pct) // 100
+    return f"{r:02X}{g:02X}{b:02X}"
 
 
 def _load_application_css(cfg: IslandConfig, palette: dict[str, str] | None = None) -> None:
@@ -126,6 +135,7 @@ def _load_application_css(cfg: IslandConfig, palette: dict[str, str] | None = No
     p = palette or DEFAULT_PALETTE
     _ACTIVE_PALETTE = p
     css_in = (ROOT / "src" / "style.css.in").read_text(encoding="utf-8")
+    slider_thumb = _slider_thumb_hex(p)
     replacements = {
         "@bg00@": p["bg00"],
         "@bg01@": p["bg01"],
@@ -135,7 +145,8 @@ def _load_application_css(cfg: IslandConfig, palette: dict[str, str] | None = No
         "@fg00@": p["fg00"],
         "@fg01@": p["fg01"],
         "@fg02@": p["fg02"],
-        "@slider_thumb@": _slider_thumb_hex(p),
+        "@slider_thumb@": slider_thumb,
+        "@slider_thumb_hover@": _slider_thumb_hover_hex(slider_thumb),
         "@grey00@": p["grey00"],
         "@grey01@": p["grey01"],
         "@grey02@": p["grey02"],

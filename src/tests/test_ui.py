@@ -161,12 +161,35 @@ class UiWidgetTests(unittest.TestCase):
             )
         )
         self.assertTrue(mpris_view.art_button.get_style_context().has_class("clickable"))
+        self.assertFalse(mpris_view.card.get_style_context().has_class("paused"))
         self.assertTrue(mpris_view.sources_row.get_visible())
         self.assertEqual(len(mpris_view.sources_row.get_children()), 2)
         mpris_view.art_button.clicked()
         self.assertEqual(art_clicks, ["mpris"])
         mpris_view.sources_row.get_children()[1].clicked()
         self.assertEqual(selected_sources, [src2.bus_name])
+
+        # Seek and volume slider icons occupy identical width so sliders line up
+        assert mpris_view.card.seek_slider is not None
+        assert mpris_view.card.seek_slider.icon_label is not None
+        assert mpris_view.card.vol_slider.icon_button is not None
+        self.assertEqual(
+            mpris_view.card.seek_slider.icon_label.get_preferred_width(),
+            mpris_view.card.vol_slider.icon_button.get_preferred_width(),
+        )
+
+        # Paused playback dims the entire player card
+        mpris_view.refresh(
+            MprisState(
+                has_player=True,
+                bus_name=src1.bus_name,
+                player_name="Firefox",
+                playback_status="Paused",
+                title="Vid 1",
+                sources=(src1, src2),
+            )
+        )
+        self.assertTrue(mpris_view.card.get_style_context().has_class("paused"))
 
         # MPD must never have clickable art.
         mpd_view = PlayerSectionView(
@@ -281,6 +304,10 @@ class UiWidgetTests(unittest.TestCase):
         self.assertIs(view._row_cards[5], card1_before)
         self.assertTrue(view._row_cards[5].mute_btn.get_style_context().has_class("muted"))
         self.assertTrue(view._row_cards[5].vol_scale.get_style_context().has_class("muted"))
+        self.assertFalse(view._row_cards[5].get_style_context().has_class("paused"))
+        view.refresh((s1_muted, s3, s2), paused_stream_ids=frozenset({5}))
+        self.assertTrue(view._row_cards[5].get_style_context().has_class("paused"))
+        self.assertFalse(view._row_cards[7].get_style_context().has_class("paused"))
         view._row_cards[5].mute_btn.clicked()
         self.assertEqual(mutes, [5])
 
@@ -850,7 +877,11 @@ class UiWidgetTests(unittest.TestCase):
         mock_fb.has_backlight = True
         mock_fb.get_brightness.return_value = 60
         mock_fb.get_volume.return_value = (45, False)
-        sys_mod = AudioVisualModule(feedback=mock_fb)
+        theme_toggles: list[str] = []
+        sys_mod = AudioVisualModule(
+            feedback=mock_fb,
+            on_toggle_theme=lambda: theme_toggles.append("toggle"),
+        )
         cfg = IslandConfig()
         niri = NiriIntegration()
         sys_win = IslandModuleWindow(
@@ -880,6 +911,17 @@ class UiWidgetTests(unittest.TestCase):
             assert sys_ctrl.brightness_slider is not None
             self.assertEqual(sys_ctrl.brightness_slider.get_value(), 60.0)
             self.assertEqual(sys_ctrl.volume_slider.get_value(), 45.0)
+            # Brightness icon toggles light (sun) / dark (moon) mode and aligns with volume icon
+            assert sys_ctrl.brightness_slider.icon_button is not None
+            self.assertEqual(sys_ctrl.brightness_slider.icon_button.get_label(), "\uf185")
+            sys_mod.set_theme_colors(mode="dark")
+            self.assertEqual(sys_ctrl.brightness_slider.icon_button.get_label(), "\uf186")
+            sys_ctrl.brightness_slider.icon_button.clicked()
+            self.assertEqual(theme_toggles, ["toggle"])
+            self.assertEqual(
+                sys_ctrl.brightness_slider.icon_button.get_preferred_width(),
+                sys_ctrl.volume_slider.icon_button.get_preferred_width(),
+            )
             sys_mod.on_volume_changed(30, True)
             self.assertEqual(sys_ctrl.volume_slider.get_value(), 30.0)
             self.assertEqual(sys_ctrl.volume_pct_lbl.get_text(), "30%")

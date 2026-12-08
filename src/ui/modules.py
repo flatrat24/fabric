@@ -308,6 +308,13 @@ class AudioCardView(UICard):
         if (lbl.get_label() or "") != text:
             lbl.set_label(text)
 
+    def _set_paused_dimmed(self, paused: bool) -> None:
+        ctx = self.get_style_context()
+        if paused:
+            ctx.add_class("paused")
+        else:
+            ctx.remove_class("paused")
+
     def refresh_media(
         self,
         state: MprisState | MpdState,
@@ -320,6 +327,7 @@ class AudioCardView(UICard):
         self._sync_art_interactivity()
 
         if not has_media:
+            self._set_paused_dimmed(True)
             self._set_label_if_changed(self.title_lbl, "nothing playing")
             self._set_label_if_changed(self.subtitle_lbl, "")
             self.subtitle_lbl.hide()
@@ -379,11 +387,13 @@ class AudioCardView(UICard):
                 self.play_btn, "Pause" if state.playback_status == "Playing" else "Play"
             )
 
+        self._set_paused_dimmed(state.playback_status != "Playing")
         self._refresh_volume(audio_stream)
 
-    def refresh_stream(self, stream: AudioOutputStream) -> None:
+    def refresh_stream(self, stream: AudioOutputStream, *, paused: bool | None = None) -> None:
         self._has_media = True
         self._sync_art_interactivity()
+        self._set_paused_dimmed((not stream.is_running) if paused is None else bool(paused))
         self._set_label_if_changed(self.title_lbl, stream.display_title)
         app_txt = stream.display_app
         if app_txt:
@@ -686,7 +696,7 @@ class AudioOutputsSectionView(CollapsibleCardListSection):
             return bool(self._can_focus_stream(stream))
         return True
 
-    def _build_stream_card(self, stream: AudioOutputStream) -> AudioCardView:
+    def _build_stream_card(self, stream: AudioOutputStream, *, paused: bool | None = None) -> AudioCardView:
         sid = stream.stream_id
         can_focus = self._can_focus(stream)
         card = AudioCardView(
@@ -706,11 +716,16 @@ class AudioOutputsSectionView(CollapsibleCardListSection):
             card_style_class="audio-stream-card",
             max_width=self._card_max_width(),
         )
-        card.refresh_stream(stream)
+        card.refresh_stream(stream, paused=paused)
         self._row_cards[sid] = card
         return card
 
-    def refresh(self, streams: tuple[AudioOutputStream, ...]) -> None:
+    def refresh(
+        self,
+        streams: tuple[AudioOutputStream, ...],
+        *,
+        paused_stream_ids: set[int] | frozenset[int] = frozenset(),
+    ) -> None:
         active = tuple(s for s in streams if s.is_running)
         if not active:
             self._streams_sig = ()
@@ -721,8 +736,18 @@ class AudioOutputsSectionView(CollapsibleCardListSection):
             self.hide()
             return
 
+        paused_ids = frozenset(paused_stream_ids)
         sig = tuple(
-            (s.stream_id, s.name, s.description, s.application_id, s.volume, s.muted, s.is_running)
+            (
+                s.stream_id,
+                s.name,
+                s.description,
+                s.application_id,
+                s.volume,
+                s.muted,
+                s.is_running,
+                s.stream_id in paused_ids,
+            )
             for s in active
         )
         if sig == self._streams_sig:
@@ -738,11 +763,13 @@ class AudioOutputsSectionView(CollapsibleCardListSection):
             clear_container(self.list_box)
             self._row_cards.clear()
             for stream in active:
-                self.list_box.add(self._build_stream_card(stream))
+                is_paused = (not stream.is_running) or (stream.stream_id in paused_ids)
+                self.list_box.add(self._build_stream_card(stream, paused=is_paused))
         else:
             for stream in active:
                 if card := self._row_cards.get(stream.stream_id):
-                    card.refresh_stream(stream)
+                    is_paused = (not stream.is_running) or (stream.stream_id in paused_ids)
+                    card.refresh_stream(stream, paused=is_paused)
 
         self._reveal_section()
 

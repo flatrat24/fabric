@@ -52,7 +52,8 @@ window#fabric-island-window {
 }
 
 .reduced-motion,
-.reduced-motion * {
+.reduced-motion *,
+.reduced-motion scale slider {
   transition: none;
 }
 
@@ -169,7 +170,7 @@ progressbar.osd-bar.muted progress {
   padding: @button_padding_y@px @button_padding_x@px;
   font-size: 11px;
   font-weight: 600;
-  transition: background-color @transition_ms@ms ease, color @transition_ms@ms ease;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, color @transition_ms@ms ease;
 }
 
 .action-btn label {
@@ -186,6 +187,10 @@ progressbar.osd-bar.muted progress {
 .action-btn:hover {
   background-image: none;
   background-color: rgba(@grey02_rgb@, 0.42);
+}
+
+.action-btn:active {
+  border-color: #@base02@;
 }
 
 .action-btn:disabled {
@@ -227,6 +232,11 @@ progressbar.osd-bar.muted progress {
   background-color: transparent;
   border: none;
   color: #@base05@;
+}
+
+.collapse-icon-btn:active,
+.collapse-icon-btn:active label {
+  color: #@base02@;
 }
 
 .section-header-row .panel-header {
@@ -275,6 +285,10 @@ progressbar.osd-bar.muted progress {
 
 .mpris-source-btn:hover {
   background-color: rgba(@grey02_rgb@, 0.42);
+}
+
+.mpris-source-btn:active {
+  border-color: #@base02@;
 }
 
 scale.card-slider,
@@ -337,15 +351,16 @@ scale.card-slider slider,
 scale.ui-slider slider,
 scale#music-seek slider,
 scale#audio-stream-vol slider {
+  background-image: none;
   background-color: #@slider_thumb@;
   border: none;
   outline-style: none;
-  box-shadow: none;
+  box-shadow: 0 0 0 1.5px #@bg00@;
   border-radius: 999px;
   min-width: 10px;
   min-height: 10px;
   margin: -3px 0px;
-  transition: min-width @transition_ms@ms ease, min-height @transition_ms@ms ease, margin @transition_ms@ms ease, background-color @transition_ms@ms ease;
+  transition: background-color @transition_ms@ms ease;
 }
 
 scale.ui-slider.orientation-v slider {
@@ -354,37 +369,65 @@ scale.ui-slider.orientation-v slider {
 
 scale.card-slider:hover slider,
 scale.card-slider slider:hover,
-scale.card-slider:active slider,
-scale.card-slider slider:active,
 scale.ui-slider:hover slider,
 scale.ui-slider slider:hover,
-scale.ui-slider:active slider,
-scale.ui-slider slider:active,
 scale#music-seek:hover slider,
 scale#music-seek slider:hover,
-scale#music-seek:active slider,
-scale#music-seek slider:active,
 scale#audio-stream-vol:hover slider,
-scale#audio-stream-vol slider:hover,
-scale#audio-stream-vol:active slider,
-scale#audio-stream-vol slider:active {
-  min-width: 13px;
-  min-height: 13px;
-  margin: -4px 0px;
+scale#audio-stream-vol slider:hover {
+  background-image: none;
+  background-color: #@slider_thumb_hover@;
 }
 
-scale.ui-slider.orientation-v:hover slider,
-scale.ui-slider.orientation-v slider:hover,
-scale.ui-slider.orientation-v:active slider,
-scale.ui-slider.orientation-v slider:active {
-  margin: 0px -4px;
+scale.card-slider:active slider,
+scale.card-slider slider:active,
+scale.card-slider.dragging slider,
+scale.ui-slider:active slider,
+scale.ui-slider slider:active,
+scale.ui-slider.dragging slider,
+scale#music-seek:active slider,
+scale#music-seek slider:active,
+scale#music-seek.dragging slider,
+scale#audio-stream-vol:active slider,
+scale#audio-stream-vol slider:active,
+scale#audio-stream-vol.dragging slider {
+  background-image: none;
+  background-color: #@base02@;
 }
 
 scale.ui-slider.dimmed highlight,
 scale.ui-slider.dimmed slider,
 scale.audio-vol.muted highlight,
-scale.audio-vol.muted slider {
+scale.audio-vol.muted slider,
+scale#audio-stream-vol.dimmed highlight,
+scale#audio-stream-vol.dimmed slider,
+scale#audio-stream-vol.muted highlight,
+scale#audio-stream-vol.muted slider {
   background-color: rgba(@base05_rgb@, 0.35);
+}
+
+scale.ui-slider.dimmed slider,
+scale.audio-vol.muted slider,
+scale#audio-stream-vol.dimmed slider,
+scale#audio-stream-vol.muted slider {
+  box-shadow: none;
+}
+
+scale.ui-slider.dimmed:active slider,
+scale.ui-slider.dimmed slider:active,
+scale.ui-slider.dimmed.dragging slider,
+scale.audio-vol.muted:active slider,
+scale.audio-vol.muted slider:active,
+scale.audio-vol.muted.dragging slider,
+scale#audio-stream-vol.dimmed:active slider,
+scale#audio-stream-vol.dimmed slider:active,
+scale#audio-stream-vol.dimmed.dragging slider,
+scale#audio-stream-vol.muted:active slider,
+scale#audio-stream-vol.muted slider:active,
+scale#audio-stream-vol.muted.dragging slider {
+  background-image: none;
+  background-color: #@base02@;
+  box-shadow: 0 0 0 1.5px #@bg00@;
 }
 
 .slider-icon {
@@ -392,6 +435,8 @@ scale.audio-vol.muted slider {
   font-size: 11px;
   padding: 0px;
   margin: 0px;
+  min-width: 22px;
+  min-height: 20px;
 }
 
 .ui-icon-btn,
@@ -403,8 +448,8 @@ scale.audio-vol.muted slider {
   border-radius: 4px;
   padding: 1px 2px;
   margin: 0px;
-  min-width: 16px;
-  min-height: 14px;
+  min-width: 18px;
+  min-height: 18px;
   color: #@fg00@;
   transition: background-color @transition_ms@ms ease, color @transition_ms@ms ease;
 }
@@ -432,6 +477,15 @@ scale.audio-vol.muted slider {
   background-color: rgba(@grey02_rgb@, 0.42);
   border: none;
   color: #@fg00@;
+}
+
+.ui-icon-btn:active,
+.ui-icon-btn:active label,
+.audio-mute-btn:active,
+.audio-mute-btn:active label,
+.audio-mute-btn.muted:active,
+.audio-mute-btn.muted:active label {
+  color: #@base02@;
 }
 
 /* Clean borderless scrollable containers (horizontal dividers separate sections) */
@@ -462,10 +516,12 @@ scale.audio-vol.muted slider {
 #services-scroll scrollbar slider,
 #calendar-events-scroll scrollbar slider,
 #calendar-grid-scroll scrollbar slider {
+  background-image: none;
   background-color: #@grey02@;
   border-radius: 4px;
   min-width: 4px;
   min-height: 24px;
+  transition: background-color @transition_ms@ms ease;
 }
 
 .fabric-scroll scrollbar slider:hover,
@@ -475,6 +531,15 @@ scale.audio-vol.muted slider {
 #calendar-events-scroll scrollbar slider:hover,
 #calendar-grid-scroll scrollbar slider:hover {
   background-color: #@fg01@;
+}
+
+.fabric-scroll scrollbar slider:active,
+#audio-scroll scrollbar slider:active,
+#notif-scroll scrollbar slider:active,
+#services-scroll scrollbar slider:active,
+#calendar-events-scroll scrollbar slider:active,
+#calendar-grid-scroll scrollbar slider:active {
+  background-color: #@base02@;
 }
 
 .ui-card-scroll {
@@ -511,6 +576,11 @@ scale.audio-vol.muted slider {
   border-radius: @card_radius@px;
   padding: 6px @card_padding@px;
   transition: border-color @transition_ms@ms ease;
+}
+
+.audio-stream-card.paused,
+.card-variant-media.audio-stream-card.paused {
+  opacity: 0.52;
 }
 
 .notif-card {
@@ -687,6 +757,10 @@ window.fabric-widget-window {
   background-color: rgba(@grey02_rgb@, 0.42);
 }
 
+.win-btn:active {
+  border-color: #@base02@;
+}
+
 .win-hover-preview {
   margin-top: @expanded_padding@px;
   padding: @card_padding@px;
@@ -818,6 +892,10 @@ window.fabric-widget-window {
   background-color: rgba(@grey02_rgb@, 0.42);
 }
 
+.ws-btn:active {
+  border-color: #@base02@;
+}
+
 .ws-flyout-bar {
   background-color: transparent;
   border: none;
@@ -911,6 +989,13 @@ window.fabric-widget-window {
 .svc-btn.bad:hover,
 .svc-btn.neutral:hover {
   background-color: rgba(@grey02_rgb@, 0.42);
+}
+
+.svc-btn:active,
+.svc-btn.good:active,
+.svc-btn.bad:active,
+.svc-btn.neutral:active {
+  border-color: #@base02@;
 }
 
 .svc-card {
@@ -1020,6 +1105,10 @@ window.fabric-widget-window {
   background-color: rgba(@grey02_rgb@, 0.42);
 }
 
+.cal-day-btn:active {
+  border-color: #@base02@;
+}
+
 .cal-legend-lbl {
   font-size: 10px;
   color: #@fg01@;
@@ -1031,7 +1120,7 @@ window.fabric-widget-window {
   border: @border_width@px solid #@grey00@;
   border-radius: @card_radius@px;
   padding: 5px @card_padding@px;
-  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, padding @transition_ms@ms ease;
+  transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease;
 }
 
 .cal-event-btn {

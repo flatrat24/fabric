@@ -83,25 +83,151 @@ class UnifiedElementsTests(unittest.TestCase):
         self.assertTrue(v_slider.scale.get_inverted())
         self.assertIsNotNone(v_slider.icon_label)
 
-    def test_slider_thumb_color_uses_bg00_light_and_fg00_dark(self):
+    def test_slider_thumb_color_uses_highest_contrast_foreground(self):
+        Gtk = _require_gtk(self)
+        import cairo
         from pathlib import Path
+        from gi.repository import Gdk
+        from src.config import load_config
         from src.main import resolve_slider_thumb_hex
+        from src.theme import build_override_css, render_stylesheet, resolve_slider_thumb_hover_hex
+        from src.ui.elements import SliderColors, UISlider
 
         css_template = (Path(__file__).resolve().parents[1] / "style.css.in").read_text(encoding="utf-8")
+        self.assertIn("background-image: none;", css_template)
         self.assertIn("background-color: #@slider_thumb@;", css_template)
+        self.assertIn("background-color: #@slider_thumb_hover@;", css_template)
+        self.assertIn("background-color: #@base02@;", css_template)
 
-        # Light palette -> bg00
+        # Light palette with fg02 -> highest-contrast foreground (fg02)
+        self.assertEqual(
+            resolve_slider_thumb_hex({"bg00": "FAF4ED", "fg00": "575279", "fg02": "393552"}),
+            "393552",
+        )
+        # Dark palette with fg02 -> highest-contrast foreground (fg02)
+        self.assertEqual(
+            resolve_slider_thumb_hex({"bg00": "232136", "fg00": "E0DEF4", "fg02": "FAF4ED"}),
+            "FAF4ED",
+        )
+        # Partial light/dark palettes without fg02 -> fall back to fg00
         self.assertEqual(
             resolve_slider_thumb_hex({"bg00": "EFF1F5", "fg00": "4C4F69"}),
-            "EFF1F5",
+            "4C4F69",
         )
-        # Dark palette -> fg00
         self.assertEqual(
             resolve_slider_thumb_hex({"bg00": "1E1E2E", "fg00": "CDD6F4"}),
             "CDD6F4",
         )
         # Unspecified palette -> None (does not clobber pre-rendered CSS)
         self.assertIsNone(resolve_slider_thumb_hex({}))
+
+        # Hover variant is darker than the resting thumb for both light and dark modes
+        self.assertEqual(resolve_slider_thumb_hover_hex("393552"), "1C1A29")
+        self.assertEqual(resolve_slider_thumb_hover_hex("FAF4ED"), "A29E9A")
+
+        def _sample_center(win):
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            alloc = win.get_allocation()
+            win.size_allocate(alloc)
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, alloc.width, alloc.height)
+            cr = cairo.Context(surf)
+            win.draw(cr)
+            surf.flush()
+            data = surf.get_data()
+            stride = surf.get_stride()
+            y = alloc.height // 2
+            return {
+                (data[y * stride + x * 4 + 2], data[y * stride + x * 4 + 1], data[y * stride + x * 4])
+                for x in range(alloc.width // 2 - 15, alloc.width // 2 + 15)
+            }
+
+        # Verify GTK actually renders resting, darker hover, and active (base02) thumb colors
+        cfg = load_config("/nonexistent/path/config.json")
+        screen = Gdk.Screen.get_default()
+        pointer_dev = Gdk.Display.get_default().get_default_seat().get_pointer()
+        cases = (
+            ("light", (0x39, 0x35, 0x52), (0x1C, 0x1A, 0x29), (0x28, 0x69, 0x83)),
+            ("dark", (0xFA, 0xF4, 0xED), (0xA2, 0x9E, 0x9A), (0x3E, 0x8F, 0xB0)),
+        )
+        for mode, rest_rgb, hover_rgb, active_rgb in cases:
+            css = render_stylesheet(cfg, mode) + "\n" + build_override_css(cfg, mode, reduced_motion=True)
+            provider = Gtk.CssProvider()
+            provider.load_from_data(css.encode("utf-8"))
+            if screen is not None:
+                Gtk.StyleContext.add_provider_for_screen(
+                    screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER
+                )
+            try:
+                slider = UISlider(value=50.0, min_value=0.0, max_value=100.0, length=200)
+                slider.get_style_context().add_class("reduced-motion")
+                win = Gtk.OffscreenWindow()
+                win.set_size_request(220, 30)
+                win.add(slider)
+                win.show_all()
+                self.assertIn(rest_rgb, _sample_center(win))
+
+                # Hovering over the slider darkens the thumb (without enlarging it)
+                scale_alloc = slider.scale.get_allocation()
+                ev_win = win.get_window().get_children()[0]
+                cx = scale_alloc.width / 2.0
+                cy = scale_alloc.height / 2.0
+
+                ev_enter = Gdk.Event.new(Gdk.EventType.ENTER_NOTIFY)
+                ev_enter.window = ev_win
+                ev_enter.x = cx
+                ev_enter.y = cy
+                ev_enter.mode = Gdk.CrossingMode.NORMAL
+                ev_enter.detail = Gdk.NotifyType.ANCESTOR
+                ev_enter.set_device(pointer_dev)
+                ev_enter.time = 90
+                slider.scale.event(ev_enter)
+
+                ev_hover = Gdk.Event.new(Gdk.EventType.MOTION_NOTIFY)
+                ev_hover.window = ev_win
+                ev_hover.x = cx
+                ev_hover.y = cy
+                ev_hover.set_device(pointer_dev)
+                ev_hover.time = 100
+                slider.scale.event(ev_hover)
+                self.assertIn(hover_rgb, _sample_center(win))
+
+                # Clicking and dragging switches the thumb to active/green (base02)
+                ev_press = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+                ev_press.window = ev_win
+                ev_press.x = cx
+                ev_press.y = cy
+                ev_press.button = 1
+                ev_press.set_device(pointer_dev)
+                ev_press.time = 110
+                slider.scale.event(ev_press)
+                self.assertIn(active_rgb, _sample_center(win))
+
+                ev_drag = Gdk.Event.new(Gdk.EventType.MOTION_NOTIFY)
+                ev_drag.window = ev_win
+                ev_drag.x = cx + 2.0
+                ev_drag.y = cy
+                ev_drag.state = Gdk.ModifierType.BUTTON1_MASK
+                ev_drag.set_device(pointer_dev)
+                ev_drag.time = 120
+                slider.scale.event(ev_drag)
+                self.assertIn(active_rgb, _sample_center(win))
+            finally:
+                if screen is not None:
+                    Gtk.StyleContext.remove_provider_for_screen(screen, provider)
+
+        # SliderColors supports distinct knob_hover_color and knob_active_color
+        custom = UISlider(
+            value=50.0,
+            colors=SliderColors(
+                knob_color="#EEEEEE",
+                knob_hover_color="#777777",
+                knob_active_color="#22AA44",
+            ),
+        )
+        self.assertIsNotNone(getattr(custom.scale, "_ui_css_provider", None))
 
     def test_media_image_cover_scaling_and_cairo_draw(self):
         _require_gtk(self)
@@ -254,20 +380,11 @@ class UnifiedElementsTests(unittest.TestCase):
             while Gtk.events_pending():
                 Gtk.main_iteration()
 
-            self.assertEqual(get_global_ellipsize_scroll_mode(), "always")
+            self.assertEqual(get_global_ellipsize_scroll_mode(), "hover")
             self.assertGreater(lbl._measure_unwrapped()[1], 70)
-            self.assertTrue(lbl._should_animate_scroll())
-
-            # Ticks advance offset past initial dwell when overflowing in 'always' mode.
-            for _ in range(lbl._SCROLL_INITIAL_DWELL_TICKS + 3):
-                self.assertTrue(lbl._on_scroll_tick())
-            self.assertGreater(lbl._scroll_offset, 0.0)
+            self.assertFalse(lbl._should_animate_scroll())
 
             # Global 'hover' mode only animates while hovered.
-            set_global_ellipsize_scroll_mode("hover")
-            self.assertFalse(lbl._should_animate_scroll())
-            self.assertEqual(lbl._scroll_offset, 0.0)
-
             lbl._on_hover_enter(lbl, SimpleNamespace(detail=0))
             self.assertTrue(lbl._should_animate_scroll())
             for _ in range(lbl._SCROLL_INITIAL_DWELL_TICKS + 3):
@@ -277,12 +394,19 @@ class UnifiedElementsTests(unittest.TestCase):
             lbl._on_hover_leave(lbl, SimpleNamespace(detail=0))
             self.assertFalse(lbl._should_animate_scroll())
 
+            # Ticks advance offset past initial dwell when overflowing in 'always' mode.
+            set_global_ellipsize_scroll_mode("always")
+            self.assertTrue(lbl._should_animate_scroll())
+            for _ in range(lbl._SCROLL_INITIAL_DWELL_TICKS + 3):
+                self.assertTrue(lbl._on_scroll_tick())
+            self.assertGreater(lbl._scroll_offset, 0.0)
+
             # Global 'never' disables even on hover.
             set_global_ellipsize_scroll_mode("never")
             lbl._on_hover_enter(lbl, SimpleNamespace(detail=0))
             self.assertFalse(lbl._should_animate_scroll())
         finally:
-            set_global_ellipsize_scroll_mode("always")
+            set_global_ellipsize_scroll_mode("hover")
             win.destroy()
 
 

@@ -62,7 +62,7 @@ TRASH_ICON = "\uf1f8"
 DISMISS_ICON = "\uf00d"
 
 _VALID_SCROLL_MODES = ("always", "hover", "never")
-_GLOBAL_ELLIPSIZE_SCROLL_MODE: str = "always"
+_GLOBAL_ELLIPSIZE_SCROLL_MODE: str = "hover"
 _ACTIVE_UITEXTS: weakref.WeakSet[UIText] = weakref.WeakSet()
 
 
@@ -74,8 +74,8 @@ def get_global_ellipsize_scroll_mode() -> str:
 def set_global_ellipsize_scroll_mode(mode: str) -> None:
     """Set global marquee scroll mode (`always`, `hover`, or `never`) for all `UIText` widgets."""
     global _GLOBAL_ELLIPSIZE_SCROLL_MODE
-    cleaned = str(mode or "always").strip().lower()
-    _GLOBAL_ELLIPSIZE_SCROLL_MODE = cleaned if cleaned in _VALID_SCROLL_MODES else "always"
+    cleaned = str(mode or "hover").strip().lower()
+    _GLOBAL_ELLIPSIZE_SCROLL_MODE = cleaned if cleaned in _VALID_SCROLL_MODES else "hover"
     for lbl in list(_ACTIVE_UITEXTS):
         try:
             lbl._on_scroll_policy_changed()

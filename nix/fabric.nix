@@ -31,6 +31,18 @@
     b = hexPairToInt (builtins.substring 4 2 h);
   in 299 * r + 587 * g + 114 * b;
 
+  toHexByte = n: let
+    clamped = if n < 0 then 0 else if n > 255 then 255 else n;
+    h = lib.toUpper (lib.toHexString clamped);
+  in if builtins.stringLength h == 1 then "0${h}" else h;
+
+  darkenHex = rawHex: pct: let
+    h = normalizeHex rawHex;
+    r = ((hexPairToInt (builtins.substring 0 2 h)) * pct) / 100;
+    g = ((hexPairToInt (builtins.substring 2 2 h)) * pct) / 100;
+    b = ((hexPairToInt (builtins.substring 4 2 h)) * pct) / 100;
+  in "${toHexByte r}${toHexByte g}${toHexByte b}";
+
   fabricPythonPkg = (pkgs.callPackage (inputs.fabric + "/default.nix") {}).overridePythonAttrs (_: {
     pname = "fabric";
   });
@@ -133,10 +145,15 @@
     brightnessHex = resolveColor "brightness" "base03";
     bg00Hex = normalizeHex mergedPalette.bg00;
     fg00Hex = normalizeHex mergedPalette.fg00;
+    fg02Hex = normalizeHex (mergedPalette.fg02 or mergedPalette.fg00);
+    bg00Luma = hexLuma bg00Hex;
+    lumaContrast = h: let d = (hexLuma h) - bg00Luma; in if d < 0 then -d else d;
     sliderThumbHex =
-      if (hexLuma bg00Hex) < (hexLuma fg00Hex)
-      then fg00Hex
-      else bg00Hex;
+      if (lumaContrast fg02Hex) >= (lumaContrast fg00Hex)
+      then fg02Hex
+      else fg00Hex;
+    sliderThumbHoverHex =
+      darkenHex sliderThumbHex (if (hexLuma sliderThumbHex) < 128000 then 50 else 65);
   in pkgs.replaceVars ../src/style.css.in {
     bg00 = bg00Hex;
     bg01 = normalizeHex mergedPalette.bg01;
@@ -147,6 +164,7 @@
     fg01 = normalizeHex mergedPalette.fg01;
     fg02 = normalizeHex mergedPalette.fg02;
     slider_thumb = sliderThumbHex;
+    slider_thumb_hover = sliderThumbHoverHex;
     grey00 = normalizeHex mergedPalette.grey00;
     grey02 = normalizeHex mergedPalette.grey02;
     grey02_rgb = hexToRgbStr mergedPalette.grey02;

@@ -33,6 +33,7 @@ class SliderColors:
     knob_color: str | None = None
     dimmed_knob_color: str | None = None
     knob_hover_color: str | None = None
+    knob_active_color: str | None = None
     icon_color: str | None = None
     dimmed_icon_color: str | None = None
 
@@ -76,7 +77,7 @@ class UISlider(Box):
         dimmed: bool = False,
         icon: str | Gtk.Widget | None = None,
         icon_position: Literal["start", "end"] = "start",
-        icon_size: tuple[int, int] = (16, 14),
+        icon_size: tuple[int, int] = (22, 20),
         on_icon_click: Callable[[], None] | None = None,
         icon_tooltip: str | None = None,
         icon_accessible_name: str | None = None,
@@ -134,6 +135,14 @@ class UISlider(Box):
                     tooltip=icon_tooltip,
                     accessible_name=icon_accessible_name,
                     on_clicked=lambda *_: self._handle_icon_click(),
+                )
+                # Ensure consistent compact padding/size even before screen CSS overrides Adwaita defaults.
+                icon_btn_prov = Gtk.CssProvider()
+                icon_btn_prov.load_from_data(
+                    b"button.slider-icon-btn { border: none; padding: 1px 2px; min-width: 18px; min-height: 18px; }"
+                )
+                self.icon_button.get_style_context().add_provider(
+                    icon_btn_prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
                 )
                 self.icon_button.set_size_request(*icon_size)
                 self.icon_widget = self.icon_button
@@ -347,10 +356,13 @@ class UISlider(Box):
             else (_dimmed_rgba(normalize_css_color(c.knob_color), 0.55) if (self._dimmed and c.knob_color) else (normalize_css_color(c.knob_color) if c.knob_color else None))
         )
         if active_knob:
-            css_parts.append(f"scale slider {{ background-color: {active_knob}; }}")
+            css_parts.append(f"scale slider {{ background-image: none; background-color: {active_knob}; }}")
         if c.knob_hover_color:
             hcol = normalize_css_color(c.knob_hover_color)
-            css_parts.append(f"scale:hover slider, scale slider:hover, scale:active slider {{ background-color: {hcol}; }}")
+            css_parts.append(f"scale:hover slider, scale slider:hover {{ background-image: none; background-color: {hcol}; }}")
+        if c.knob_active_color:
+            acol = normalize_css_color(c.knob_active_color)
+            css_parts.append(f"scale:active slider, scale slider:active, scale.dragging slider {{ background-image: none; background-color: {acol}; }}")
 
         apply_element_style(self.scale, "\n".join(css_parts) if css_parts else None)
 

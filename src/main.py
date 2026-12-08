@@ -31,6 +31,7 @@ from .theme import (
     resolve_active_mode,
     resolve_semantic_colors,
     resolve_slider_thumb_hex,
+    sync_moronix_theme,
 )
 from .ui.audio_visual_tab import AudioVisualModule
 from .ui.calendar_tab import CalendarModule
@@ -628,8 +629,10 @@ def _run_daemon(
         "mode": resolve_active_mode(cfg.color_scheme),
     }
 
-    def _apply_theme_mode(mode: str) -> None:
+    def _apply_theme_mode(mode: str, *, force: bool = False) -> None:
         norm = "dark" if mode == "dark" else "light"
+        if not force and norm == theme_state["mode"]:
+            return
         theme_state["mode"] = norm
         mode_theme = cfg.theme_for_mode(norm)
         sem = resolve_semantic_colors(mode_theme.palette, mode_theme.colors)
@@ -649,6 +652,7 @@ def _run_daemon(
             audio_visual_module.set_theme_colors(
                 brightness_hex=sem["brightness"],
                 urgent_hex=sem["urgent"],
+                mode=norm,
             )
         for win in windows:
             shell = getattr(win, "shell", None)
@@ -657,7 +661,17 @@ def _run_daemon(
             if hasattr(win, "queue_draw"):
                 win.queue_draw()
 
-    _apply_theme_mode(theme_state["mode"])
+    def _toggle_theme_mode() -> None:
+        next_mode = "light" if theme_state["mode"] == "dark" else "dark"
+        if sync_moronix_theme(next_mode, current_mode=theme_state["mode"]):
+            return
+        theme_state["scheme"] = next_mode
+        _apply_theme_mode(next_mode)
+
+    if audio_visual_module is not None:
+        audio_visual_module.set_theme_toggle_callback(_toggle_theme_mode)
+
+    _apply_theme_mode(theme_state["mode"], force=True)
 
     def _on_system_theme_changed(mode: str) -> None:
         if theme_state["scheme"] == "auto":
@@ -683,9 +697,7 @@ def _run_daemon(
 
         def _apply_from_action() -> bool:
             if act == "toggle":
-                next_mode = "light" if theme_state["mode"] == "dark" else "dark"
-                theme_state["scheme"] = next_mode
-                _apply_theme_mode(next_mode)
+                _toggle_theme_mode()
             elif act in ("light", "dark"):
                 theme_state["scheme"] = act
                 _apply_theme_mode(act)

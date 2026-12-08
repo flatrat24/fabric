@@ -48,7 +48,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.notification_card_width(), 412)
         self.assertEqual(cfg.opacity, 0.94)
         self.assertTrue(cfg.exclude_self_host)
-        self.assertEqual(cfg.ellipsized_text_scroll, "always")
+        self.assertEqual(cfg.ellipsized_text_scroll, "hover")
         self.assertTrue(cfg.audio_visual_sections.play_controls_default_open)
         self.assertFalse(cfg.audio_visual_sections.audio_outputs_default_open)
         self.assertTrue(cfg.audio_visual_sections.visual_display_default_open)
@@ -169,7 +169,7 @@ class ConfigTests(unittest.TestCase):
                         },
                         "opacity": 0.85,
                         "excludeSelfHost": False,
-                        "ellipsizedTextScroll": "hover",
+                        "ellipsizedTextScroll": "always",
                         "calendar": {
                             "enabled": True,
                             "edge": "right",
@@ -238,7 +238,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.center.margin_bottom, 12)
             self.assertEqual(cfg.center.opacity, 0.8)
             self.assertEqual(cfg.opacity, 0.85)
-            self.assertEqual(cfg.ellipsized_text_scroll, "hover")
+            self.assertEqual(cfg.ellipsized_text_scroll, "always")
             self.assertFalse(cfg.exclude_self_host)
             self.assertFalse(cfg.audio_visual_sections.play_controls_default_open)
             self.assertTrue(cfg.audio_visual_sections.audio_outputs_default_open)
