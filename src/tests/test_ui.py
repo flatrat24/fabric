@@ -1647,5 +1647,27 @@ class UiWidgetTests(unittest.TestCase):
         self.assertGreaterEqual(len(bl_vals), 2)
         self.assertGreaterEqual(len(sys_vols), 2)
 
+    def test_center_preview_shows_date(self):
+        _require_gtk(self)
+        import time
+        from src.config import load_config
+        from src.services.niri import NiriIntegration
+        from src.state import IslandMode
+        from src.ui.island import DynamicIslandWindow
+
+        cfg = load_config("/nonexistent")
+        niri = NiriIntegration(start_stream=False)
+        isl = DynamicIslandWindow(cfg, niri=niri)
+        try:
+            isl.show_from_action()
+            self.assertEqual(isl.state.mode, IslandMode.COMPACT)
+            assert isl.compact_pill is not None
+            self.assertTrue(isl.compact_pill.date_revealer.get_visible())
+            self.assertTrue(isl.compact_pill.date_revealer.get_reveal_child())
+            self.assertEqual(isl.compact_pill.date_label.get_text(), time.strftime("%A, %x"))
+        finally:
+            isl.shutdown()
+            niri.shutdown()
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ from .elements import UIText
 
 
 class CompactPill(Box):
-    """Top-most island bar (time + optional battery; reveals date prefix when expanded)."""
+    """Top-most island bar displaying locale-aware date, time, and optional battery."""
 
     def __init__(self, *, reduced_motion: bool = False, transition_ms: int = 250, orientation: str = "h"):
         ori = "v" if orientation == "v" else "h"
@@ -28,8 +28,7 @@ class CompactPill(Box):
             time.strftime("%A, %x"),
             name="compact-date",
             css_class="compact-date",
-            ellipsize=True,
-            max_chars=24,
+            ellipsize=False,
             xalign=0.5,
         )
         self.date_sep = UIText("•", name="compact-date-sep", css_class="compact-sep", xalign=0.5)
@@ -43,7 +42,7 @@ class CompactPill(Box):
         self.date_revealer = Revealer(
             transition_type="none" if reduced_motion else ("slide-down" if ori == "v" else "slide-right"),
             transition_duration=self._transition_ms,
-            child_revealed=False,
+            child_revealed=True,
             child=self.date_row,
         )
         self.date_revealer.set_no_show_all(True)
@@ -69,7 +68,9 @@ class CompactPill(Box):
         self.add(self.time_label)
         self.add(self.sep_label)
         self.add(self.battery_label)
-        self.date_revealer.hide()
+        self.date_row.show_all()
+        self.date_revealer.show()
+        self.date_revealer.set_reveal_child(True)
         self.sep_label.hide()
         self.battery_label.hide()
 
@@ -78,7 +79,7 @@ class CompactPill(Box):
             self.date_revealer.hide()
 
     def set_expanded(self, expanded: bool) -> None:
-        """Show merged locale-aware date in the top-most bar only while expanded."""
+        """Show or hide the date prefix inside the compact pill."""
         if expanded:
             self.date_label.set_label(time.strftime("%A, %x"))
             self.date_row.show_all()
@@ -90,10 +91,9 @@ class CompactPill(Box):
                 self.date_revealer.hide()
 
     def update_time(self) -> None:
-        """Refresh locale-aware time including seconds (and date if expanded)."""
-        self.time_label.set_label(time.strftime("%X"))
-        if self.date_revealer.get_reveal_child():
-            self.date_label.set_label(time.strftime("%A, %x"))
+        """Refresh locale-aware time including seconds and date."""
+        self.time_label.set_label(time.strftime("%H:%M:%S"))
+        self.date_label.set_label(time.strftime("%a, %x"))
 
     def update_battery(self, info: BatteryInfo) -> None:
         """Show battery % (and Nerd Font charging icon if charging), or omit cleanly if absent."""

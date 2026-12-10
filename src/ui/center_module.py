@@ -263,8 +263,6 @@ class CenterModule(WidgetModule):
             return base + ("hovered",) if snap.hovered and snap.mode != IslandMode.BUMP else base
 
         if snap.mode == IslandMode.BUMP:
-            if self.compact_pill is not None:
-                self.compact_pill.set_expanded(False)
             return ModePresentation(
                 stack_child="bump",
                 expanded=False,
@@ -279,8 +277,6 @@ class CenterModule(WidgetModule):
             )
 
         if snap.mode == IslandMode.BAR_ONLY and snap.bar_payload is not None:
-            if self.compact_pill is not None:
-                self.compact_pill.set_expanded(False)
             if self.bar_view is not None:
                 self.bar_view.update_level(
                     kind=snap.bar_kind or "volume",
@@ -299,8 +295,6 @@ class CenterModule(WidgetModule):
             )
 
         if snap.mode == IslandMode.NOTIFICATION_POPUP and snap.popup_records:
-            if self.compact_pill is not None:
-                self.compact_pill.set_expanded(False)
             if self.popup_view is not None:
                 self.popup_view.show_notifications(snap.popup_records)
             has_crit = any(r.urgency == "critical" for r in snap.popup_records)
@@ -317,8 +311,6 @@ class CenterModule(WidgetModule):
             )
 
         if snap.mode == IslandMode.MUSIC_POPUP:
-            if self.compact_pill is not None:
-                self.compact_pill.set_expanded(False)
             return ModePresentation(
                 stack_child="music",
                 expanded=False,
@@ -334,7 +326,7 @@ class CenterModule(WidgetModule):
         if self.compact_pill is not None and self.battery_service is not None:
             self.compact_pill.update_time()
             self.compact_pill.update_battery(self.battery_service.get_battery())
-            self.compact_pill.set_expanded(False)
+            self.compact_pill.set_expanded(True)
         return ModePresentation(
             stack_child="preview",
             expanded=False,
