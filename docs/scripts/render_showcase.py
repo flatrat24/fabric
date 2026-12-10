@@ -158,6 +158,7 @@ def _load_application_css(cfg: IslandConfig, palette: dict[str, str] | None = No
         "@base04_rgb@": _hex_rgb(p["base04"]),
         "@base05@": p["base05"],
         "@base05_rgb@": _hex_rgb(p["base05"]),
+        "@bump_rgb@": _hex_rgb(p["bg00"]),
         "@shell_opacity@": str(cfg.opacity),
         "@compact_content_height@": str(cfg.compact_content_height),
         "@expanded_header_padding_y@": str(cfg.expanded_header_padding_y),

@@ -28,7 +28,11 @@ window#fabric-island-window {
   transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, color @transition_ms@ms ease;
 }
 
-#island-shell.bump,
+#island-shell.bump {
+  background-color: rgba(@bump_rgb@, @shell_opacity@);
+  border-color: #@grey02@;
+}
+
 #island-shell.compact,
 #island-shell.expanded {
   border-color: #@grey02@;
@@ -644,7 +648,11 @@ window.fabric-widget-window {
   transition: background-color @transition_ms@ms ease, border-color @transition_ms@ms ease, color @transition_ms@ms ease;
 }
 
-.edge-tab-shell.bump,
+.edge-tab-shell.bump {
+  background-color: rgba(@bump_rgb@, @shell_opacity@);
+  border-color: #@grey02@;
+}
+
 .edge-tab-shell.preview,
 .edge-tab-shell.expanded {
   border-color: #@grey02@;

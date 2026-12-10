@@ -151,6 +151,11 @@
       default = null;
       description = "Optional hex accent color override${modeSuffix} for brightness OSD bar; null uses palette.base03.";
     };
+    bump = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional color override${modeSuffix} for idle bumps (hex string, palette token like 'base04', or CSS color); null uses palette.bg00.";
+    };
   };
 in {
   enable = lib.mkOption {

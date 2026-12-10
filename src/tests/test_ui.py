@@ -1498,5 +1498,75 @@ class UiWidgetTests(unittest.TestCase):
             niri.shutdown()
 
 
+    def test_bump_color_applied_only_in_bump_mode(self):
+        Gtk = _require_gtk(self)
+        from gi.repository import Gdk
+
+        from src.config import DEFAULT_DARK_PALETTE, DEFAULT_LIGHT_PALETTE, EdgeTabConfig, IslandConfig, ThemeModeConfig
+        from src.services.niri import NiriIntegration
+        from src.state import TabCoordinator
+        from src.theme import build_override_css, render_stylesheet
+        from src.ui.notifications_tab import NotificationsModule
+        from src.ui.shell import GLibTimerScheduler, IslandModuleWindow
+
+        cfg = IslandConfig(
+            reduced_motion=True,
+            transition_ms=0,
+            opacity=1.0,
+            light=ThemeModeConfig(palette=dict(DEFAULT_LIGHT_PALETTE), colors={"bump": "3E8FB0"}),
+            dark=ThemeModeConfig(palette=dict(DEFAULT_DARK_PALETTE), colors={"bump": "EB6F92"}),
+            notifications=EdgeTabConfig(
+                edge="top",
+                anchor="top left",
+            ),
+        )
+        screen = Gdk.Screen.get_default()
+        self.assertIsNotNone(screen)
+        base_prov = Gtk.CssProvider()
+        over_prov = Gtk.CssProvider()
+        base_prov.load_from_data(render_stylesheet(cfg, "light").encode("utf-8"))
+        over_prov.load_from_data(build_override_css(cfg, "light", reduced_motion=True).encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_screen(screen, base_prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        Gtk.StyleContext.add_provider_for_screen(screen, over_prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+        niri = NiriIntegration(start_stream=False)
+        win = IslandModuleWindow(
+            module=NotificationsModule(),
+            config=cfg,
+            tab_config=cfg.notifications,
+            niri=niri,
+            scheduler=GLibTimerScheduler(),
+            coordinator=TabCoordinator(),
+        )
+        try:
+            ctx = win.shell.get_style_context()
+            self.assertTrue(ctx.has_class("bump"))
+            bump_bg = ctx.get_background_color(ctx.get_state())
+            # Light bump color #3E8FB0 -> (62, 143, 176)
+            self.assertAlmostEqual(bump_bg.red, 62 / 255.0, places=2)
+            self.assertAlmostEqual(bump_bg.green, 143 / 255.0, places=2)
+            self.assertAlmostEqual(bump_bg.blue, 176 / 255.0, places=2)
+
+            # Switch to dark mode -> dark bump color #EB6F92 -> (235, 111, 146)
+            base_prov.load_from_data(render_stylesheet(cfg, "dark").encode("utf-8"))
+            over_prov.load_from_data(build_override_css(cfg, "dark", reduced_motion=True).encode("utf-8"))
+            dark_bump_bg = ctx.get_background_color(ctx.get_state())
+            self.assertAlmostEqual(dark_bump_bg.red, 235 / 255.0, places=2)
+            self.assertAlmostEqual(dark_bump_bg.green, 111 / 255.0, places=2)
+            self.assertAlmostEqual(dark_bump_bg.blue, 146 / 255.0, places=2)
+
+            win.show_preview_from_action(from_user_action=True)
+            self.assertFalse(ctx.has_class("bump"))
+            preview_bg = ctx.get_background_color(ctx.get_state())
+            # Dark bg00 #232136 -> (35, 33, 54)
+            self.assertAlmostEqual(preview_bg.red, 35 / 255.0, places=2)
+            self.assertAlmostEqual(preview_bg.green, 33 / 255.0, places=2)
+            self.assertAlmostEqual(preview_bg.blue, 54 / 255.0, places=2)
+        finally:
+            win.shutdown()
+            niri.shutdown()
+            Gtk.StyleContext.remove_provider_for_screen(screen, over_prov)
+            Gtk.StyleContext.remove_provider_for_screen(screen, base_prov)
+
 if __name__ == "__main__":
     unittest.main()

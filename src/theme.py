@@ -25,6 +25,7 @@ _FALLBACK_COLOR_TOKENS: dict[str, str] = {
     "urgent": "base01",
     "info": "base02",
     "brightness": "base03",
+    "bump": "bg00",
 }
 
 
@@ -81,15 +82,76 @@ def resolve_semantic_colors(
     palette: dict[str, str],
     colors: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Resolve `hover`, `active`, `urgent`, `info`, and `brightness` hex colors (without `#`)."""
+    """Resolve `hover`, `active`, `urgent`, `info`, `brightness`, and `bump` hex colors (without `#`)."""
     merged_palette = {**DEFAULT_LIGHT_PALETTE, **palette}
     overrides = colors or {}
     resolved: dict[str, str] = {}
     for key, fallback_token in _FALLBACK_COLOR_TOKENS.items():
         raw = overrides.get(key)
+        if isinstance(raw, str) and raw.strip().lower() in merged_palette:
+            raw = merged_palette[raw.strip().lower()]
         fallback = merged_palette.get(fallback_token, DEFAULT_LIGHT_PALETTE[fallback_token])
         resolved[key] = normalize_hex(raw if raw else fallback, default=fallback)
     return resolved
+
+
+def _format_alpha(alpha: float) -> str:
+    clamped = max(0.0, min(1.0, float(alpha)))
+    if clamped == 0.0:
+        return "0"
+    if clamped == 1.0:
+        return "1"
+    return f"{clamped:.4f}".rstrip("0").rstrip(".")
+
+
+def resolve_bump_color_css(
+    spec: str | None,
+    *,
+    palette: dict[str, str] | None = None,
+    colors: dict[str, str] | None = None,
+    opacity: float = 1.0,
+) -> str | None:
+    """Resolve a bump color spec (hex, palette token, semantic key, or CSS color) into GTK CSS."""
+    if spec is None:
+        return None
+    raw = str(spec).strip()
+    if not raw:
+        return None
+
+    merged_palette = {**DEFAULT_LIGHT_PALETTE, **(palette or {})}
+    sem = resolve_semantic_colors(merged_palette, colors)
+    low = raw.lower()
+
+    if low == "bump" and colors and colors.get("bump"):
+        raw = str(colors["bump"]).strip()
+        low = raw.lower()
+
+    if low in sem:
+        raw = sem[low]
+    elif low in merged_palette:
+        raw = str(merged_palette[low]).strip()
+
+    cleaned = raw.lstrip("#").strip()
+    is_hex_like = raw.startswith("#") or (
+        len(cleaned) in (3, 6, 8) and all(c in "0123456789abcdefABCDEF" for c in cleaned)
+    )
+    if is_hex_like:
+        if len(cleaned) == 3 and all(c in "0123456789abcdefABCDEF" for c in cleaned):
+            cleaned = "".join(c * 2 for c in cleaned)
+        if len(cleaned) == 6 and all(c in "0123456789abcdefABCDEF" for c in cleaned):
+            r = int(cleaned[0:2], 16)
+            g = int(cleaned[2:4], 16)
+            b = int(cleaned[4:6], 16)
+            return f"rgba({r}, {g}, {b}, {max(0.0, min(1.0, float(opacity)))})"
+        if len(cleaned) == 8 and all(c in "0123456789abcdefABCDEF" for c in cleaned):
+            r = int(cleaned[0:2], 16)
+            g = int(cleaned[2:4], 16)
+            b = int(cleaned[4:6], 16)
+            a = int(cleaned[6:8], 16) / 255.0
+            return f"rgba({r}, {g}, {b}, {_format_alpha(a)})"
+        return None
+
+    return raw
 
 
 def render_stylesheet(cfg: IslandConfig, mode: str) -> str:
@@ -129,6 +191,7 @@ def render_stylesheet(cfg: IslandConfig, mode: str) -> str:
         "@base04_rgb@": hex_to_rgb_str(sem["info"]),
         "@base05@": sem["hover"],
         "@base05_rgb@": hex_to_rgb_str(sem["hover"]),
+        "@bump_rgb@": hex_to_rgb_str(sem["bump"]),
         "@shell_opacity@": str(cfg.opacity),
         "@compact_content_height@": str(cfg.compact_content_height),
         "@expanded_header_padding_y@": str(cfg.expanded_header_padding_y),
@@ -192,6 +255,21 @@ def build_override_css(cfg: IslandConfig, mode: str, *, reduced_motion: bool = F
         else ""
     )
     per_shell_opacity_css = ""
+    bump_color_css = ""
+    bump_spec = theme.colors.get("bump")
+    if bump_spec:
+        global_bump_val = resolve_bump_color_css(
+            bump_spec,
+            palette=theme.palette,
+            colors=theme.colors,
+            opacity=cfg.opacity,
+        )
+        if global_bump_val:
+            bump_color_css += (
+                f"#island-shell.bump, .edge-tab-shell.bump, .island-shell.bump "
+                f"{{ background-color: {global_bump_val}; }}\n"
+            )
+
     for wid, tc in (
         ("island", cfg.center),
         ("notifications", cfg.notifications),
@@ -203,11 +281,21 @@ def build_override_css(cfg: IslandConfig, mode: str, *, reduced_motion: bool = F
     ):
         if tc.opacity is not None:
             per_shell_opacity_css += f"#{wid}-shell {{ background-color: rgba({bg_rgb}, {tc.opacity}); }}\n"
+            if bump_spec:
+                bump_val = resolve_bump_color_css(
+                    bump_spec,
+                    palette=theme.palette,
+                    colors=theme.colors,
+                    opacity=tc.opacity,
+                )
+                if bump_val:
+                    bump_color_css += f"#{wid}-shell.bump {{ background-color: {bump_val}; }}\n"
 
     return (
         f"#compact-pill {{ min-height: {cfg.compact_content_height}px; }}\n"
         f"#island-shell, .edge-tab-shell, .island-shell {{ background-color: rgba({bg_rgb}, {cfg.opacity}); border-width: 0; padding: 0; transition: background-color {t_ms}ms ease, border-color {t_ms}ms ease, color {t_ms}ms ease; }}\n"
         f"{per_shell_opacity_css}"
+        f"{bump_color_css}"
         f".widget-expanded-panel.edge-top {{ margin-top: {eh_y}px; padding-top: {ep}px; border-top-width: {bw}px; }}\n"
         f".widget-expanded-panel.edge-bottom {{ margin-bottom: {eh_y}px; padding-bottom: {ep}px; border-bottom-width: {bw}px; }}\n"
         f".widget-expanded-panel.edge-left {{ margin-left: {ep}px; padding-left: {ep}px; border-left-width: {bw}px; }}\n"

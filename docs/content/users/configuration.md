@@ -146,7 +146,7 @@ Configure light and dark mode colors directly, and choose how the active theme i
 
 - `colorScheme`: `"auto"` (default; follows `org.gnome.desktop.interface` `color-scheme` / `xdg-desktop-portal` `org.freedesktop.appearance` `color-scheme` and live-switches without restarting via `fabricctl theme`), `"light"`, or `"dark"`.
 - `light.palette` / `dark.palette`: hex palette overrides (`bg00`, `bg01`, `bg02`, `fg00`, `fg01`, `fg02`, `grey00`, `grey01`, `grey02`, `base00`–`base15`) for light and dark modes (defaulting to Rosé Pine Dawn and Rosé Pine Moon).
-- `light.colors` / `dark.colors`: mode-specific semantic accent overrides (`hover`, `active`, `urgent`, `info`, `brightness`).
+- `light.colors` / `dark.colors`: mode-specific semantic accent overrides (`hover`, `active`, `urgent`, `info`, `brightness`, `bump`).
 - `palette` / `colors`: base fallback palette and semantic overrides used when mode-specific overrides are not set.
 
 ```nix

@@ -559,6 +559,33 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.workspaces.bump_position.direction, "up")
             self.assertAlmostEqual(cfg.workspaces.bump_position.percent, 30.0)
 
+    def test_bump_color_in_light_and_dark_colors(self):
+        default_cfg = load_config("/nonexistent/path/config.json")
+        self.assertNotIn("bump", default_cfg.light.colors)
+        self.assertNotIn("bump", default_cfg.dark.colors)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "config.json"
+            p.write_text(
+                json.dumps(
+                    {
+                        "colors": {"bump": "#56949F"},
+                        "light": {"colors": {"bump": "#907AA9"}},
+                        "dark": {"colors": {"bump": "rgba(196, 167, 231, 0.85)"}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = load_config(str(p))
+            self.assertEqual(cfg.light.colors["bump"], "907AA9")
+            self.assertEqual(cfg.dark.colors["bump"], "rgba(196, 167, 231, 0.85)")
+
+            p2 = Path(tmp) / "fallback.json"
+            p2.write_text(json.dumps({"colors": {"bump": "base04"}}), encoding="utf-8")
+            cfg2 = load_config(str(p2))
+            self.assertEqual(cfg2.light.colors["bump"], "base04")
+            self.assertEqual(cfg2.dark.colors["bump"], "base04")
+
 
 if __name__ == "__main__":
     unittest.main()

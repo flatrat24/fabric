@@ -109,6 +109,8 @@
 
   cleanNullColors = c: lib.filterAttrs (_: v: v != null) (if c == null then {} else c);
 
+  isHex6 = s: builtins.match "[0-9A-Fa-f]{6}" s != null;
+
   resolveModeTheme = {
     mode,
     basePalette ? sharedDefaults.palette,
@@ -123,7 +125,11 @@
         then sharedDefaults.light.palette // basePalette
         else sharedDefaults.dark.palette // modePaletteOverride
       else sharedDefaults.light.palette // basePalette // modePaletteOverride;
-    effectiveColors = (cleanNullColors baseColors) // (cleanNullColors (modeCfg.colors or {}));
+    defaultModeColors =
+      if modePaletteOverride == {} && !baseWasCustomized
+      then cleanNullColors (sharedDefaults.${mode}.colors or {})
+      else {};
+    effectiveColors = defaultModeColors // (cleanNullColors baseColors) // (cleanNullColors (modeCfg.colors or {}));
   in {
     palette = effectivePalette;
     colors = effectiveColors;
@@ -137,13 +143,15 @@
     mergedPalette = sharedDefaults.palette // palette;
     resolveColor = key: fallbackToken: let
       raw = colors.${key} or null;
-    in normalizeHex (if raw != null then raw else mergedPalette.${fallbackToken});
+      resolved = if raw != null then (mergedPalette.${raw} or raw) else mergedPalette.${fallbackToken};
+    in normalizeHex resolved;
     hoverHex = resolveColor "hover" "base04";
     activeHex = resolveColor "active" "base02";
     urgentHex = resolveColor "urgent" "base01";
     infoHex = resolveColor "info" "base02";
     brightnessHex = resolveColor "brightness" "base03";
     bg00Hex = normalizeHex mergedPalette.bg00;
+    bumpHex = let c = resolveColor "bump" "bg00"; in if isHex6 c then c else bg00Hex;
     fg00Hex = normalizeHex mergedPalette.fg00;
     fg02Hex = normalizeHex (mergedPalette.fg02 or mergedPalette.fg00);
     bg00Luma = hexLuma bg00Hex;
@@ -175,6 +183,7 @@
     base04_rgb = hexToRgbStr infoHex;
     base05 = hoverHex;
     base05_rgb = hexToRgbStr hoverHex;
+    bump_rgb = hexToRgbStr bumpHex;
     shell_opacity = toString opacity;
     compact_content_height = toString sharedDefaults.compactContentHeight;
     expanded_header_padding_y = toString sharedDefaults.expandedHeaderPaddingY;
@@ -344,11 +353,11 @@
     colors = {};
     light = {
       palette = sharedDefaults.light.palette;
-      colors = {};
+      colors = cleanNullColors (sharedDefaults.light.colors or {});
     };
     dark = {
       palette = sharedDefaults.dark.palette;
-      colors = {};
+      colors = cleanNullColors (sharedDefaults.dark.colors or {});
     };
     remoteHosts = [ ];
   };

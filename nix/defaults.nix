@@ -180,7 +180,7 @@ rec {
 
   colorScheme = "auto";
 
-  palette = {
+  lightPalette = {
     bg00 = "FAF4ED";
     bg01 = "FFFAF3";
     bg02 = "F2E9E1";
@@ -236,33 +236,38 @@ rec {
     base15 = "E0DEF4";
   };
 
+  palette = lightPalette;
+
   colors = {
-    active = palette.base02;
-    brightness = palette.base03;
-    hover = palette.base04;
-    info = palette.base02;
-    urgent = palette.base01;
+    active = lightPalette.base02;
+    brightness = lightPalette.base03;
+    bump = lightPalette.bg00;
+    hover = lightPalette.base04;
+    info = lightPalette.base02;
+    urgent = lightPalette.base01;
   };
 
-  light = {
-    palette = palette;
+  light = rec {
+    palette = lightPalette;
     colors = {
-      hover = null;
-      active = null;
-      urgent = null;
-      info = null;
-      brightness = null;
+      active = palette.base02;
+      brightness = palette.base03;
+      bump = palette.base11;
+      hover = palette.base04;
+      info = palette.base02;
+      urgent = palette.base01;
     };
   };
 
-  dark = {
+  dark = rec {
     palette = darkPalette;
     colors = {
-      hover = null;
-      active = null;
-      urgent = null;
-      info = null;
-      brightness = null;
+      active = palette.base02;
+      brightness = palette.base03;
+      bump = palette.base11;
+      hover = palette.base04;
+      info = palette.base02;
+      urgent = palette.base01;
     };
   };
 }

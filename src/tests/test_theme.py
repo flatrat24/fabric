@@ -15,6 +15,7 @@ from src.theme import (
     build_override_css,
     render_stylesheet,
     resolve_active_mode,
+    resolve_bump_color_css,
     resolve_semantic_colors,
     sync_moronix_theme,
 )
@@ -203,6 +204,63 @@ class ThemeTests(unittest.TestCase):
                     self.assertTrue(sync_moronix_theme("light", current_mode="dark"))
                     mock_run.assert_called_once()
                     self.assertEqual(mock_run.call_args[0][0], ["/bin/theme-set", "light"])
+
+    def test_bump_color_resolution_and_light_dark_rendering(self):
+        self.assertIsNone(resolve_bump_color_css(None))
+        self.assertIsNone(resolve_bump_color_css("  "))
+        self.assertIsNone(resolve_bump_color_css("#12345"))
+        self.assertEqual(resolve_bump_color_css("#eb6f92", opacity=0.94), "rgba(235, 111, 146, 0.94)")
+        self.assertEqual(resolve_bump_color_css("F0A", opacity=0.5), "rgba(255, 0, 170, 0.5)")
+        self.assertEqual(resolve_bump_color_css("#eb6f9280", opacity=0.94), "rgba(235, 111, 146, 0.502)")
+        self.assertEqual(resolve_bump_color_css("rgba(10, 20, 30, 0.6)", opacity=0.94), "rgba(10, 20, 30, 0.6)")
+        self.assertEqual(resolve_bump_color_css("red", opacity=0.94), "red")
+        self.assertEqual(
+            resolve_bump_color_css("base04", palette=DEFAULT_LIGHT_PALETTE, opacity=0.94),
+            "rgba(86, 148, 159, 0.94)",
+        )
+        self.assertEqual(
+            resolve_bump_color_css("base04", palette=DEFAULT_DARK_PALETTE, opacity=0.94),
+            "rgba(156, 207, 216, 0.94)",
+        )
+
+        # Default config falls back to bg00 in rendered stylesheet and emits no .bump override
+        default_cfg = load_config("/nonexistent/path/config.json")
+        self.assertNotIn(".bump", build_override_css(default_cfg, "light"))
+        self.assertIn("rgba(250, 244, 237, 0.94)", render_stylesheet(default_cfg, "light"))
+        self.assertIn("rgba(35, 33, 54, 0.94)", render_stylesheet(default_cfg, "dark"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "theme-bump.json"
+            p.write_text(
+                json.dumps(
+                    {
+                        "opacity": 0.9,
+                        "notifications": {"opacity": 0.75},
+                        "light": {"colors": {"bump": "#112233"}},
+                        "dark": {"colors": {"bump": "base04"}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = load_config(str(p))
+
+            light_rendered = render_stylesheet(cfg, "light")
+            dark_rendered = render_stylesheet(cfg, "dark")
+            self.assertIn("rgba(17, 34, 51, 0.9)", light_rendered)
+            self.assertIn("rgba(156, 207, 216, 0.9)", dark_rendered)
+
+            light_css = build_override_css(cfg, "light")
+            dark_css = build_override_css(cfg, "dark")
+            self.assertIn(
+                "#island-shell.bump, .edge-tab-shell.bump, .island-shell.bump { background-color: rgba(17, 34, 51, 0.9); }",
+                light_css,
+            )
+            self.assertIn("#notifications-shell.bump { background-color: rgba(17, 34, 51, 0.75); }", light_css)
+            self.assertIn(
+                "#island-shell.bump, .edge-tab-shell.bump, .island-shell.bump { background-color: rgba(156, 207, 216, 0.9); }",
+                dark_css,
+            )
+            self.assertIn("#notifications-shell.bump { background-color: rgba(156, 207, 216, 0.75); }", dark_css)
 
 
 if __name__ == "__main__":

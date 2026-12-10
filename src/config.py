@@ -42,7 +42,7 @@ DEFAULT_ELLIPSIZED_TEXT_SCROLL = "hover"
 VALID_ELLIPSIZED_SCROLL_MODES = ("always", "hover", "never")
 DEFAULT_COLOR_SCHEME = "auto"
 VALID_COLOR_SCHEMES = ("auto", "light", "dark")
-VALID_SEMANTIC_COLOR_KEYS = ("hover", "active", "urgent", "info", "brightness")
+VALID_SEMANTIC_COLOR_KEYS = ("hover", "active", "urgent", "info", "brightness", "bump")
 
 DEFAULT_LIGHT_PALETTE: dict[str, str] = {
     "bg00": "FAF4ED",
@@ -644,7 +644,7 @@ def _parse_colors_dict(raw_val: Any) -> dict[str, str]:
         if v is None:
             continue
         key = str(k).strip().lower()
-        val = _normalize_hex_token(v)
+        val = str(v).strip().lstrip("#") if key == "bump" else _normalize_hex_token(v)
         if key in VALID_SEMANTIC_COLOR_KEYS and val:
             out[key] = val
     return out
