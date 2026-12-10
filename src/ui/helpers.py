@@ -342,10 +342,10 @@ class IslandShellBox(ConstrainedBox):
         bw = self._border_width
         half = bw * 0.5
 
-        if self._floating and not ctx.has_class("bump"):
+        if self._floating:
             arm = (
                 self._arm_provider()
-                if self._arm_provider is not None and self._attached_edge in ("left", "right")
+                if self._arm_provider is not None and self._attached_edge in ("left", "right") and not ctx.has_class("bump")
                 else None
             )
             rb = min(

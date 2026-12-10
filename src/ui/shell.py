@@ -856,6 +856,8 @@ class IslandModuleWindow(WaylandWindow):
         self._surface_hovered = True
         self._cancel_leave_verify()
         self._cancel_leave_timer()
+        if self._anim_interaction_locked and self._mode_value() == "bump":
+            return False
         self.sync_monitor()
         if self.module.handles_hover_delays:
             self.state.set_hovered(True)
@@ -918,6 +920,8 @@ class IslandModuleWindow(WaylandWindow):
         return False
 
     def _on_expanded_body_click(self, _widget, event) -> bool:
+        if self._anim_interaction_locked:
+            return True
         if getattr(event, "button", 1) != 1:
             return False
         # Clicking blank area inside expanded panel keeps it open and ensures focus stays here.
@@ -950,6 +954,8 @@ class IslandModuleWindow(WaylandWindow):
         return False
 
     def _on_top_click(self, _widget, event) -> bool:
+        if self._anim_interaction_locked:
+            return True
         if getattr(event, "button", 1) != 1:
             return False
         if self._is_duplicate_click(event):
@@ -1023,6 +1029,8 @@ class IslandModuleWindow(WaylandWindow):
         return False
 
     def _on_shell_click(self, _widget, event) -> bool:
+        if self._anim_interaction_locked:
+            return True
         if getattr(event, "button", 1) != 1:
             return False
         if self._is_duplicate_click(event):
@@ -1030,6 +1038,8 @@ class IslandModuleWindow(WaylandWindow):
         return self._handle_surface_click(event)
 
     def _on_window_scroll(self, _widget, event) -> bool:
+        if self._anim_interaction_locked:
+            return True
         scroll_w = self.module.get_scroll_widget()
         if (
             not self._mode_is_expanded()
@@ -1080,6 +1090,8 @@ class IslandModuleWindow(WaylandWindow):
         return False
 
     def _on_key_press(self, _widget, event) -> bool:
+        if self._anim_interaction_locked:
+            return True
         mode_val = self._mode_value()
         if self.module.on_key_press(event, mode_val):
             return True
@@ -1263,6 +1275,10 @@ class IslandModuleWindow(WaylandWindow):
         now = GLib.get_monotonic_time()
         self._style_start_us = now
         self._style_end_us = now + self._transition_ms * 1000
+        if self._transition_ms > 0:
+            self._size_end_us = max(self._size_end_us, now + (self._transition_ms + 70) * 1000)
+            self._hard_cap_us = max(self._hard_cap_us, now + (self._transition_ms + 300) * 1000)
+            self._lock_anim_interaction()
 
     def _target_shell_style(
         self,
@@ -1361,6 +1377,10 @@ class IslandModuleWindow(WaylandWindow):
                 cur_alt = lerp(self._anim_from_expand_alt, live_alt, eased)
                 self._apply_expand_alt_cap(max(1, int(round(cur_alt))))
 
+        if (final or progress >= 1.0) and self._mode_value() == "bump":
+            self.shell.set_floating(False)
+            self.shell.get_style_context().remove_class("floating")
+
     def _step_animation(self) -> bool:
         now = GLib.get_monotonic_time()
         self._last_tick_us = now
@@ -1418,10 +1438,14 @@ class IslandModuleWindow(WaylandWindow):
             self.expanded_shield.set_above_child(True)
 
     def _unlock_anim_interaction(self) -> None:
+        was_locked = self._anim_interaction_locked
         self._anim_interaction_locked = False
         self.top_click_box.set_above_child(self._desired_top_above_child)
         if self.expanded_shield is not None:
             self.expanded_shield.set_above_child(False)
+        if was_locked and self._mode_value() == "bump" and self._surface_hovered and self._pointer_in_shell():
+            if not getattr(self.state, "hovered", False):
+                self.state.set_hovered(True)
 
     def _on_anim_tick(self, _widget, _frame_clock) -> bool:
         return self._step_animation()
@@ -1633,7 +1657,7 @@ class IslandModuleWindow(WaylandWindow):
 
         self._desired_top_above_child = pres.top_click_above_child
         if prev_mode != mode_val:
-            if self._transition_ms > 0 and (prev_mode == "expanded" or mode_val == "expanded"):
+            if prev_mode is not None and self._transition_ms > 0:
                 now_us = GLib.get_monotonic_time()
                 self._size_end_us = max(self._size_end_us, now_us + (self._transition_ms + 70) * 1000)
                 self._hard_cap_us = now_us + (self._transition_ms + 300) * 1000
@@ -1647,7 +1671,14 @@ class IslandModuleWindow(WaylandWindow):
         for cls in pres.style_classes:
             ctx.add_class(cls)
 
-        is_floating = mode_val != "bump" and self._is_floating_enabled()
+        keep_floating_collapsing = (
+            mode_val == "bump"
+            and prev_mode is not None
+            and prev_mode != "bump"
+            and self._transition_ms > 0
+            and self._is_floating_enabled()
+        )
+        is_floating = (mode_val != "bump" and self._is_floating_enabled()) or keep_floating_collapsing
         self.shell.set_floating(is_floating)
         if is_floating:
             ctx.add_class("floating")

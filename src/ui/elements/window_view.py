@@ -449,6 +449,11 @@ class UIWindowView(Box):
 
         set_accessible_name(btn, f"Focus {window_display_title(win)}")
 
+    def _handle_win_click(self, win_id: int) -> None:
+        if self._is_animating is not None and self._is_animating():
+            return
+        self._on_focus_window(win_id)
+
     def _build_win_button(self, win: WindowInfo) -> UIButton:
         icon_img = UIMediaImage(
             size=self._icon_size,
@@ -461,7 +466,7 @@ class UIWindowView(Box):
             variant="tile",
             child=icon_img,
             style_classes=["win-btn"],
-            on_clicked=lambda *_, wid=win.id: self._on_focus_window(wid),
+            on_clicked=lambda *_, wid=win.id: self._handle_win_click(wid),
             on_hover_enter=lambda *_, wid=win.id: self._on_win_enter(wid),
             on_hover_leave=lambda _w, ev, wid=win.id: self._on_win_leave(wid, ev),
         )

@@ -787,9 +787,17 @@ class UiWidgetTests(unittest.TestCase):
                 # Vertical edge bump center = 48 + 100 = 148; height 420 -> clamps top margin to 14
                 self.assertEqual(cal_win._margin_tuple_for_hp(0, size=(420, 420)), (14, 0, 0, 0))
 
+            def _finish_anim(w) -> None:
+                w._cancel_anim_ticks()
+                w._style_end_us = 0
+                w._size_end_us = 0
+                w._hard_cap_us = 0
+                w._step_animation()
+
             # 2. Header click on preview_click_box expands Notifications & Calendar and ALWAYS retains focus
             assert notif_win.preview_click_box is not None
             notif_win.show_preview_from_action()
+            _finish_anim(notif_win)
             self.assertTrue(notif_win._on_top_click(notif_win.preview_click_box, SimpleNamespace(button=1)))
             self.assertEqual(notif_win.state.mode, EdgeTabMode.EXPANDED)
             self.assertTrue(notif_win.state.focused)
@@ -800,11 +808,12 @@ class UiWidgetTests(unittest.TestCase):
             self.assertTrue(notif_win.state.focused)
 
             cal_win.show_preview_from_action()
+            _finish_anim(cal_win)
             cal_win._on_top_click(cal_win.top_click_box, SimpleNamespace(button=1))
             self.assertEqual(cal_win.state.mode, EdgeTabMode.EXPANDED)
             self.assertTrue(cal_win.state.focused)
 
-            # 3. Columns window hover previews work immediately on PREVIEW without animation-lock block,
+            # 3. Columns window hover previews are locked while previewing, then work cleanly once settled,
             # use left/top-justified icons (`bar_align="start"`), keep FixedWidth min==nat, and preserve shell origin under hover.
             w1 = WindowInfo(42, "Editor", "helix", 101, 1, True, False, False, 1, 1)
             st = NiriState(
@@ -814,9 +823,14 @@ class UiWidgetTests(unittest.TestCase):
             )
             col_mod.refresh(st)
             col_win.show_preview_from_action()
+            self.assertTrue(col_win._anim_interaction_locked)
+            self.assertTrue(col_win.top_click_box.get_above_child())
+            assert col_mod.view is not None
+            col_mod.view.bar._on_win_enter(42)
+            self.assertIsNone(col_mod.view.bar._hovered_win_id)
+            _finish_anim(col_win)
             self.assertFalse(col_win._anim_interaction_locked)
             self.assertFalse(col_win.top_click_box.get_above_child())
-            assert col_mod.view is not None
             self.assertEqual(col_mod.view.bar._bar_align, "start")
             self.assertEqual(col_mod.view.bar.icons_row.get_halign(), gtk.Align.START)
             self.assertEqual(col_mod.view.bar.preview_card.get_preferred_width(), (240, 240))
@@ -953,18 +967,28 @@ class UiWidgetTests(unittest.TestCase):
             niri=niri,
         )
         try:
+            def _settle(w) -> None:
+                w._cancel_anim_ticks()
+                w._style_end_us = 0
+                w._size_end_us = 0
+                w._hard_cap_us = 0
+                w._step_animation()
+
             av_win.show_preview_from_action()
+            _settle(av_win)
             ev_av = SimpleNamespace(button=1, time=101, x_root=500.0, y_root=22.0)
             self.assertTrue(av_win._on_top_click(av_win.top_click_box, ev_av))
             self.assertEqual(av_win.state.mode, EdgeTabMode.EXPANDED)
 
             notif_win.show_preview_from_action()
+            _settle(notif_win)
             assert notif_win.preview_click_box is not None
             ev_notif = SimpleNamespace(button=1, time=102, x_root=300.0, y_root=24.0)
             self.assertTrue(notif_win._on_top_click(notif_win.preview_click_box, ev_notif))
             self.assertEqual(notif_win.state.mode, EdgeTabMode.EXPANDED)
 
             svc_win.show_preview_from_action()
+            _settle(svc_win)
             assert svc_win.preview_click_box is not None
             ev_svc = SimpleNamespace(button=1, time=103, x_root=700.0, y_root=24.0)
             self.assertTrue(svc_win._on_top_click(svc_win.preview_click_box, ev_svc))
@@ -1485,6 +1509,12 @@ class UiWidgetTests(unittest.TestCase):
             self.assertIsNone(getattr(av_mod, "mpd_divider", None))
 
             # 5. Dropdown toggle animates smoothly without requiring manual get_child_revealed mock
+            from gi.repository import GLib
+
+            if av_win.expanded_clip is not None and av_win.expanded_clip.get_allocation().height <= 10:
+                loop = GLib.MainLoop()
+                GLib.timeout_add(50, lambda: (loop.quit(), False)[1])
+                loop.run()
             av_win._anim_from_expand_alt = None
             av_win._anim_to_expand_alt = None
             av_win._sync_window_size()
@@ -1496,7 +1526,6 @@ class UiWidgetTests(unittest.TestCase):
         finally:
             av_win.shutdown()
             niri.shutdown()
-
 
     def test_bump_color_applied_only_in_bump_mode(self):
         Gtk = _require_gtk(self)
@@ -1668,6 +1697,138 @@ class UiWidgetTests(unittest.TestCase):
         finally:
             isl.shutdown()
             niri.shutdown()
+
+    def test_floating_collapse_never_shows_edge_attached_curve(self):
+        Gtk = _require_gtk(self)
+        import cairo
+        from gi.repository import Gdk
+        from src.config import EdgeTabConfig, IslandConfig
+        from src.services.niri import NiriIntegration
+        from src.state import EdgeTabMode
+        from src.ui.elements import UIText
+        from src.ui.module_base import ModuleContext
+        from src.ui.shell import EdgeWidgetModule, IslandModuleWindow
+
+        class _FloatMod(EdgeWidgetModule):
+            module_id = "flt"
+            expandable = False
+
+            def build_preview(self, _ctx: ModuleContext):
+                return UIText("Floating Preview")
+
+        cfg = IslandConfig(reduced_motion=False, transition_ms=200, floating=True, floating_gap=4)
+        tc = EdgeTabConfig(edge="top", anchor="top right", bump_width=80, bump_depth=5)
+        niri = NiriIntegration(start_stream=False)
+        win = IslandModuleWindow(module=_FloatMod(), config=cfg, tab_config=tc, niri=niri)
+        try:
+            win.show_preview_from_action()
+            win._cancel_anim_ticks()
+            win._style_end_us = 0
+            win._size_end_us = 0
+            win._hard_cap_us = 0
+            win._step_animation()
+            self.assertTrue(win.shell._floating)
+
+            # Collapse preview -> bump: shell must stay in floating draw mode throughout collapse
+            win.hide_to_bump()
+            self.assertEqual(win.state.mode, EdgeTabMode.BUMP)
+            self.assertTrue(win.shell._floating)
+            self.assertTrue(win.shell.get_style_context().has_class("floating"))
+
+            # Draw mid-collapse and confirm top-left edge pixels (0, 0) and (2, 0) are NOT filled by an edge-attached flare
+            prov = Gtk.CssProvider()
+            prov.load_from_data(b"#flt-shell { background-color: #ff0000; border-color: #00ff00; }")
+            win.shell.get_style_context().add_provider(prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            win._apply_style_frame(win._style_start_us + 80_000, final=False)
+            self.assertTrue(win.shell._floating)
+            win.shell.set_halign(Gtk.Align.FILL)
+            win.shell.set_valign(Gtk.Align.FILL)
+            win.shell.get_preferred_width()
+            win.shell.get_preferred_height()
+            rect = Gdk.Rectangle()
+            rect.x, rect.y, rect.width, rect.height = 0, 0, 160, 40
+            win.shell.size_allocate(rect)
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 160, 40)
+            cr = cairo.Context(surf)
+            win.shell.do_draw(cr)
+            surf.flush()
+            data = surf.get_data()
+            # Top-left corner (0, 0) and (2, 0) must be transparent in floating rounded rect (edge-attached flare fills (2, 0))
+            self.assertEqual(data[3], 0)
+            self.assertEqual(data[2 * 4 + 3], 0)
+
+            # Once animation settles at the end, floating settles off for the edge bump
+            win._cancel_anim_ticks()
+            win._style_end_us = 0
+            win._size_end_us = 0
+            win._hard_cap_us = 0
+            win._step_animation()
+            self.assertFalse(win.shell._floating)
+            self.assertFalse(win.shell.get_style_context().has_class("floating"))
+        finally:
+            win.shutdown()
+            niri.shutdown()
+
+    def test_input_ignored_during_shape_size_animation(self):
+        _require_gtk(self)
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from gi.repository import Gdk
+        from src.config import EdgeTabConfig, IslandConfig
+        from src.services.niri import NiriIntegration, NiriState, WindowInfo, WorkspaceInfo
+        from src.state import EdgeTabMode
+        from src.ui.shell import IslandModuleWindow
+        from src.ui.workspaces_tab import WorkspacesModule
+
+        cfg = IslandConfig(reduced_motion=False, transition_ms=200)
+        tc = EdgeTabConfig(edge="left", anchor="top left", bump_width=80, bump_depth=5)
+        niri = NiriIntegration(start_stream=False)
+        ws_mod = WorkspacesModule()
+        ws_win = IslandModuleWindow(module=ws_mod, config=cfg, tab_config=tc, niri=niri)
+        try:
+            w1 = WindowInfo(10, "Term", "foot", 100, 1, True, False, False, 1, 1)
+            st = NiriState(
+                workspaces={1: WorkspaceInfo(1, 1, None, "eDP-1", True, True, False, 10, (w1,))},
+                windows={10: w1},
+                focused_output="eDP-1",
+            )
+            ws_mod.refresh(st)
+            ws_win.show_preview_from_action()
+            self.assertEqual(ws_win.state.mode, EdgeTabMode.PREVIEW)
+            self.assertTrue(ws_win._anim_interaction_locked)
+            self.assertTrue(ws_win.top_click_box.get_above_child())
+
+            assert ws_mod.view is not None
+            # Hovering workspace, flyout, or window during preview animation must NOT activate flyout
+            ws_mod.view._on_ws_enter(1)
+            self.assertIsNone(ws_mod.view._hovered_ws_id)
+            self.assertFalse(ws_mod.view.flyout_revealer.get_visible())
+            ws_mod.view.window_bar._on_win_enter(10)
+            self.assertIsNone(ws_mod.view.window_bar._hovered_win_id)
+
+            # Pressing Escape or clicking during animation is ignored
+            ws_win._on_key_press(ws_win, SimpleNamespace(keyval=Gdk.KEY_Escape))
+            self.assertEqual(ws_win.state.mode, EdgeTabMode.PREVIEW)
+            with patch.object(niri, "focus_workspace") as mock_focus_ws:
+                ws_mod.view._ws_buttons[1].clicked()
+                mock_focus_ws.assert_not_called()
+
+            # Once animation settles, input & workspace flyout work normally
+            ws_win._cancel_anim_ticks()
+            ws_win._style_end_us = 0
+            ws_win._size_end_us = 0
+            ws_win._hard_cap_us = 0
+            ws_win._step_animation()
+            self.assertFalse(ws_win._anim_interaction_locked)
+            self.assertFalse(ws_win.top_click_box.get_above_child())
+
+            ws_mod.view._on_ws_enter(1)
+            self.assertEqual(ws_mod.view._hovered_ws_id, 1)
+            self.assertTrue(ws_mod.view.flyout_revealer.get_visible())
+        finally:
+            ws_win.shutdown()
+            niri.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

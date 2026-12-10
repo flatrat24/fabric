@@ -91,6 +91,7 @@ class WorkspacesTabView(Box):
             edge="top" if is_vertical_strip else ("right" if self._edge == "right" else "left"),
             on_focus_window=on_focus_window,
             on_layout_changed=self._on_bar_layout_changed,
+            is_animating=is_animating,
             preview_service=preview_service,
             reduced_motion=reduced_motion,
             transition_ms=transition_ms,
@@ -293,6 +294,8 @@ class WorkspacesTabView(Box):
         return False
 
     def _on_flyout_enter(self, *_args) -> bool:
+        if self._is_animating is not None and self._is_animating():
+            return False
         self._cancel_flyout_clear()
         self._flyout_hovered = True
         return False
@@ -313,6 +316,11 @@ class WorkspacesTabView(Box):
             classes,
             all_states=("focused", "active", "occupied", "empty", "urgent", "hovered"),
         )
+
+    def _handle_ws_click(self, ws_id: int) -> None:
+        if self._is_animating is not None and self._is_animating():
+            return
+        self._on_focus_workspace(ws_id)
 
     def refresh(self, nstate: NiriState, snap: WorkspacesSnapshot) -> bool:
         self._last_niri_state = nstate
@@ -362,7 +370,7 @@ class WorkspacesTabView(Box):
                     center_vertical=all(not ch.islower() for ch in ws.label),
                     style_classes=classes,
                     accessible_name=f"Switch to workspace {ws.label}",
-                    on_clicked=lambda *_, wsid=ws.id: self._on_focus_workspace(wsid),
+                    on_clicked=lambda *_, wsid=ws.id: self._handle_ws_click(wsid),
                     on_hover_enter=lambda *_, wsid=ws.id: self._on_ws_enter(wsid),
                     on_hover_leave=lambda _w, ev, wsid=ws.id: self._on_ws_leave(wsid, ev),
                 )
