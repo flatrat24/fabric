@@ -409,6 +409,162 @@ class UnifiedElementsTests(unittest.TestCase):
             set_global_ellipsize_scroll_mode("hover")
             win.destroy()
 
+    def test_slider_click_and_drag_tracks_cursor_precisely(self):
+        Gtk = _require_gtk(self)
+        from gi.repository import Gdk
+        from src.config import load_config
+        from src.theme import build_override_css, render_stylesheet
+        from src.ui.elements import UISlider
+
+        cfg = load_config("/nonexistent")
+        css = render_stylesheet(cfg, "light") + "\n" + build_override_css(cfg, "light", reduced_motion=True)
+        prov = Gtk.CssProvider()
+        prov.load_from_data(css.encode("utf-8"))
+        screen = Gdk.Screen.get_default()
+        if screen is not None:
+            Gtk.StyleContext.add_provider_for_screen(screen, prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        try:
+            pointer = Gdk.Display.get_default().get_default_seat().get_pointer()
+
+            # 1. Horizontal slider with icon: off-thumb clicks & drags stay centered on cursor; on-thumb grabs preserve offset
+            h_slider = UISlider(icon="\uf028", value=0.0, min_value=0.0, max_value=100.0, length=200)
+            win = Gtk.OffscreenWindow()
+            win.set_size_request(280, 40)
+            win.add(h_slider)
+            win.show_all()
+            try:
+                while Gtk.events_pending():
+                    Gtk.main_iteration_do(False)
+                alloc = h_slider.scale.get_allocation()
+                ev_win = win.get_window().get_children()[0]
+                cy = alloc.height / 2.0
+
+                for click_x in (40.0, 120.0, 200.0):
+                    h_slider.set_value(0.0)
+                    win.size_allocate(win.get_allocation())
+                    ev_p = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+                    ev_p.window = ev_win
+                    ev_p.x = click_x
+                    ev_p.y = cy
+                    ev_p.button = 1
+                    ev_p.set_device(pointer)
+                    ev_p.time = 100
+                    h_slider.scale.event(ev_p)
+                    win.size_allocate(win.get_allocation())
+                    sr = h_slider.scale.get_slider_range()
+                    self.assertLessEqual(abs((sr[0] + sr[1]) * 0.5 - click_x), 1.0)
+                    self.assertAlmostEqual(
+                        h_slider._value_to_thumb_center(h_slider.get_value()), click_x, places=4
+                    )
+
+                    for drag_x in (click_x + 25.0, click_x - 15.0):
+                        ev_m = Gdk.Event.new(Gdk.EventType.MOTION_NOTIFY)
+                        ev_m.window = ev_win
+                        ev_m.x = drag_x
+                        ev_m.y = cy
+                        ev_m.state = Gdk.ModifierType.BUTTON1_MASK
+                        ev_m.set_device(pointer)
+                        ev_m.time = 110
+                        h_slider.scale.event(ev_m)
+                        win.size_allocate(win.get_allocation())
+                        sr = h_slider.scale.get_slider_range()
+                        self.assertLessEqual(abs((sr[0] + sr[1]) * 0.5 - drag_x), 1.0)
+                        self.assertAlmostEqual(
+                            h_slider._value_to_thumb_center(h_slider.get_value()), drag_x, places=4
+                        )
+
+                    ev_r = Gdk.Event.new(Gdk.EventType.BUTTON_RELEASE)
+                    ev_r.window = ev_win
+                    ev_r.x = click_x
+                    ev_r.y = cy
+                    ev_r.button = 1
+                    ev_r.state = Gdk.ModifierType.BUTTON1_MASK
+                    ev_r.set_device(pointer)
+                    ev_r.time = 120
+                    h_slider.scale.event(ev_r)
+
+                # On-thumb grab preserves offset without snapping and tracks 1:1
+                h_slider.set_value(50.0)
+                win.size_allocate(win.get_allocation())
+                sr0 = h_slider.scale.get_slider_range()
+                c0 = (sr0[0] + sr0[1]) * 0.5
+                ev_p2 = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+                ev_p2.window = ev_win
+                ev_p2.x = c0 + 3.0
+                ev_p2.y = cy
+                ev_p2.button = 1
+                ev_p2.set_device(pointer)
+                ev_p2.time = 200
+                h_slider.scale.event(ev_p2)
+                win.size_allocate(win.get_allocation())
+                sr1 = h_slider.scale.get_slider_range()
+                self.assertEqual((sr1[0] + sr1[1]) * 0.5, c0)
+
+                ev_m2 = Gdk.Event.new(Gdk.EventType.MOTION_NOTIFY)
+                ev_m2.window = ev_win
+                ev_m2.x = c0 + 33.0
+                ev_m2.y = cy
+                ev_m2.state = Gdk.ModifierType.BUTTON1_MASK
+                ev_m2.set_device(pointer)
+                ev_m2.time = 210
+                h_slider.scale.event(ev_m2)
+                win.size_allocate(win.get_allocation())
+                sr2 = h_slider.scale.get_slider_range()
+                self.assertLessEqual(abs((sr2[0] + sr2[1]) * 0.5 - (c0 + 30.0)), 1.0)
+                self.assertAlmostEqual(
+                    h_slider._value_to_thumb_center(h_slider.get_value()), c0 + 30.0, places=4
+                )
+            finally:
+                win.destroy()
+
+            # 2. Vertical inverted slider: off-thumb click & drag stay centered on cursor
+            v_slider = UISlider(orientation="v", value=0.0, min_value=0.0, max_value=100.0, length=200)
+            v_win = Gtk.OffscreenWindow()
+            v_win.set_size_request(40, 240)
+            v_win.add(v_slider)
+            v_win.show_all()
+            try:
+                while Gtk.events_pending():
+                    Gtk.main_iteration_do(False)
+                v_alloc = v_slider.scale.get_allocation()
+                v_ev_win = v_win.get_window().get_children()[0]
+                cx = v_alloc.width / 2.0
+
+                ev_vp = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+                ev_vp.window = v_ev_win
+                ev_vp.x = cx
+                ev_vp.y = 80.0
+                ev_vp.button = 1
+                ev_vp.set_device(pointer)
+                ev_vp.time = 300
+                v_slider.scale.event(ev_vp)
+                v_win.size_allocate(v_win.get_allocation())
+                vsr = v_slider.scale.get_slider_range()
+                self.assertLessEqual(abs((vsr[0] + vsr[1]) * 0.5 - 80.0), 1.0)
+                self.assertAlmostEqual(
+                    v_slider._value_to_thumb_center(v_slider.get_value()), 80.0, places=4
+                )
+
+                ev_vm = Gdk.Event.new(Gdk.EventType.MOTION_NOTIFY)
+                ev_vm.window = v_ev_win
+                ev_vm.x = cx
+                ev_vm.y = 140.0
+                ev_vm.state = Gdk.ModifierType.BUTTON1_MASK
+                ev_vm.set_device(pointer)
+                ev_vm.time = 310
+                v_slider.scale.event(ev_vm)
+                v_win.size_allocate(v_win.get_allocation())
+                vsr = v_slider.scale.get_slider_range()
+                self.assertLessEqual(abs((vsr[0] + vsr[1]) * 0.5 - 140.0), 1.0)
+                self.assertAlmostEqual(
+                    v_slider._value_to_thumb_center(v_slider.get_value()), 140.0, places=4
+                )
+            finally:
+                v_win.destroy()
+        finally:
+            if screen is not None:
+                Gtk.StyleContext.remove_provider_for_screen(screen, prov)
+
 
 if __name__ == "__main__":
     unittest.main()

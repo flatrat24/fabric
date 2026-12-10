@@ -8,7 +8,8 @@ from typing import Any, Callable, Literal, Sequence
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gtk
 
 from fabric.widgets.box import Box
 from fabric.widgets.scale import Scale
@@ -118,6 +119,8 @@ class UISlider(Box):
         self._commit_on_release = bool(commit_on_release)
         self._drag_aware = bool(drag_aware)
         self._dragging = False
+        self._pointer_dragging = False
+        self._drag_offset = 0.0
         self._updating = False
         self._on_icon_click = on_icon_click
 
@@ -190,8 +193,17 @@ class UISlider(Box):
         else:
             self.scale.set_size_request(-1, 90)
 
+        self.scale.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+            | Gdk.EventMask.BUTTON1_MOTION_MASK
+        )
         self.scale.connect("button-press-event", self._handle_press)
+        self.scale.connect("motion-notify-event", self._handle_motion)
         self.scale.connect("button-release-event", self._handle_release)
+        self.scale.connect("grab-broken-event", self._handle_grab_broken)
+        self.scale.connect("unmap", self._handle_grab_broken)
         self.scale.connect("change-value", self._handle_change_value)
         _forward_scale_scroll(self.scale, scroll_container)
         if accessible_name:
@@ -220,16 +232,86 @@ class UISlider(Box):
         if self._on_icon_click is not None:
             self._on_icon_click()
 
-    def _handle_press(self, *_args) -> bool:
+    def _track_bounds(self) -> tuple[float, float]:
+        """Return `(start_px, span_px)` of the thumb center travel along the slider axis."""
+        rr = self.scale.get_range_rect()
+        if self._orientation == "v":
+            start, span = float(rr.y), float(rr.height)
+            if span <= 1.0:
+                alloc = self.scale.get_allocation()
+                start, span = 0.0, float(max(1, alloc.height))
+        else:
+            start, span = float(rr.x), float(rr.width)
+            if span <= 1.0:
+                alloc = self.scale.get_allocation()
+                start, span = 0.0, float(max(1, alloc.width))
+        return (start, max(1.0, span))
+
+    def _value_to_thumb_center(self, value: float) -> float:
+        adj = self.scale.get_adjustment()
+        lower = float(adj.get_lower())
+        upper = float(adj.get_upper())
+        span_val = upper - lower
+        frac = 0.0 if span_val <= 0.0 else max(0.0, min(1.0, (float(value) - lower) / span_val))
+        if self.scale.get_inverted():
+            frac = 1.0 - frac
+        start, span = self._track_bounds()
+        return start + frac * span
+
+    def _coord_to_value(self, coord: float) -> float:
+        start, span = self._track_bounds()
+        frac = max(0.0, min(1.0, (float(coord) - start) / span))
+        if self.scale.get_inverted():
+            frac = 1.0 - frac
+        adj = self.scale.get_adjustment()
+        lower = float(adj.get_lower())
+        upper = float(adj.get_upper())
+        return lower + frac * (upper - lower)
+
+    def _apply_pointer_value(self, value: float) -> None:
+        adj = self.scale.get_adjustment()
+        clamped = max(float(adj.get_lower()), min(float(adj.get_upper()), float(value)))
+        self._updating = True
+        self.scale.set_value(clamped)
+        self._updating = False
+        if not self._commit_on_release and self._on_change is not None:
+            self._on_change(clamped)
+
+    def _handle_press(self, _scale, event) -> bool:
+        if getattr(event, "button", 1) != 1 or not self.scale.get_sensitive():
+            return False
+        self._pointer_dragging = True
         if self._drag_aware:
             self._dragging = True
+        self.scale.get_style_context().add_class("dragging")
         if self._on_press is not None:
             self._on_press()
+
+        coord = float(event.y if self._orientation == "v" else event.x)
+        sr_start, sr_end = self.scale.get_slider_range()
+        if sr_end > sr_start and sr_start <= coord <= sr_end:
+            self._drag_offset = coord - self._value_to_thumb_center(float(self.scale.get_value()))
+        else:
+            self._drag_offset = 0.0
+            self._apply_pointer_value(self._coord_to_value(coord))
         return False
 
-    def _handle_release(self, *_args) -> bool:
-        if self._dragging:
-            self._dragging = False
+    def _handle_motion(self, _scale, event) -> bool:
+        if not self._pointer_dragging or not self.scale.get_sensitive():
+            return False
+        coord = float(event.y if self._orientation == "v" else event.x)
+        self._apply_pointer_value(self._coord_to_value(coord - self._drag_offset))
+        return True
+
+    def _handle_release(self, _scale, event) -> bool:
+        if getattr(event, "button", 1) != 1:
+            return False
+        was_dragging = self._dragging or self._pointer_dragging
+        self._pointer_dragging = False
+        self._dragging = False
+        self._drag_offset = 0.0
+        self.scale.get_style_context().remove_class("dragging")
+        if was_dragging:
             val = float(self.scale.get_value())
             if self._on_release is not None:
                 self._on_release(val)
@@ -237,7 +319,16 @@ class UISlider(Box):
                 self._on_change(val)
         return False
 
+    def _handle_grab_broken(self, *_args) -> bool:
+        self._pointer_dragging = False
+        self._dragging = False
+        self._drag_offset = 0.0
+        self.scale.get_style_context().remove_class("dragging")
+        return False
+
     def _handle_change_value(self, _scale, _scroll, value: float) -> bool:
+        if self._pointer_dragging:
+            return True
         if self._updating:
             return False
         adj = self.scale.get_adjustment()

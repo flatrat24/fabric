@@ -163,7 +163,7 @@ class AudioCardView(UICard):
             on_icon_click=lambda: self._on_toggle_mute() if self._on_toggle_mute else None,
             on_change=lambda v: self._on_set_volume(max(0.0, min(150.0, v))) if self._on_set_volume else None,
             on_release=lambda v: self._on_set_volume(max(0.0, min(150.0, v))) if self._on_set_volume else None,
-            commit_on_release=True,
+            commit_on_release=False,
             scroll_container=scroll_container,
             scale_name="audio-stream-vol",
             scale_style_classes=["audio-vol"],

@@ -1568,5 +1568,84 @@ class UiWidgetTests(unittest.TestCase):
             Gtk.StyleContext.remove_provider_for_screen(screen, over_prov)
             Gtk.StyleContext.remove_provider_for_screen(screen, base_prov)
 
+    def test_sliders_drag_and_release_behavior(self):
+        Gtk = _require_gtk(self)
+        from gi.repository import Gdk
+        from src.ui.audio_visual_tab import SystemControlsView
+        from src.ui.modules import AudioCardView
+
+        def _drag_slider(container, slider) -> None:
+            win = Gtk.OffscreenWindow()
+            win.set_size_request(320, 120)
+            win.add(container)
+            win.show_all()
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            pointer = Gdk.Display.get_default().get_default_seat().get_pointer()
+            ev_win = slider.scale.get_window() or win.get_window()
+            alloc = slider.scale.get_allocation()
+            cy = alloc.y + alloc.height / 2.0
+            try:
+                for kind, x, state, t in (
+                    (Gdk.EventType.BUTTON_PRESS, alloc.x + alloc.width * 0.25, 0, 100),
+                    (Gdk.EventType.MOTION_NOTIFY, alloc.x + alloc.width * 0.55, Gdk.ModifierType.BUTTON1_MASK, 110),
+                    (Gdk.EventType.MOTION_NOTIFY, alloc.x + alloc.width * 0.80, Gdk.ModifierType.BUTTON1_MASK, 120),
+                    (Gdk.EventType.BUTTON_RELEASE, alloc.x + alloc.width * 0.80, Gdk.ModifierType.BUTTON1_MASK, 130),
+                ):
+                    ev = Gdk.Event.new(kind)
+                    ev.window = ev_win
+                    ev.x = x
+                    ev.y = cy
+                    if kind != Gdk.EventType.MOTION_NOTIFY:
+                        ev.button = 1
+                    ev.state = state
+                    ev.set_device(pointer)
+                    ev.time = t
+                    slider.scale.event(ev)
+                    while Gtk.events_pending():
+                        Gtk.main_iteration_do(False)
+            finally:
+                win.remove(container)
+                win.destroy()
+
+        # 1. AudioCardView (Play Controls & Audio Outputs): volume drags live, seek commits only on release.
+        seeks: list[float] = []
+        vols: list[float] = []
+        card = AudioCardView(
+            show_media_controls=True,
+            on_seek=lambda f: seeks.append(f),
+            on_set_volume=lambda v: vols.append(v),
+        )
+        assert card.seek_slider is not None
+        self.assertTrue(card.seek_slider._commit_on_release)
+        self.assertFalse(card.vol_slider._commit_on_release)
+
+        # Dragging seek_slider fires on_seek exactly once on release
+        card.seek_slider.set_interactive(True)
+        _drag_slider(card, card.seek_slider)
+        self.assertEqual(len(seeks), 1)
+
+        # Dragging vol_slider fires on_set_volume continuously during drag (> 1 call before release)
+        card.vol_slider.set_interactive(True)
+        _drag_slider(card, card.vol_slider)
+        self.assertGreaterEqual(len(vols), 2)
+
+        # 2. SystemControlsView: both brightness and volume sliders update continuously during drag
+        bl_vals: list[int] = []
+        sys_vols: list[int] = []
+        sys_ctrl = SystemControlsView(
+            has_backlight=True,
+            initial_brightness=20,
+            on_set_brightness=lambda p: bl_vals.append(p),
+            initial_volume=(20, False),
+            on_set_volume=lambda p: sys_vols.append(p),
+            on_toggle_mute=lambda: None,
+        )
+        assert sys_ctrl.brightness_slider is not None
+        _drag_slider(sys_ctrl, sys_ctrl.brightness_slider)
+        _drag_slider(sys_ctrl, sys_ctrl.volume_slider)
+        self.assertGreaterEqual(len(bl_vals), 2)
+        self.assertGreaterEqual(len(sys_vols), 2)
+
 if __name__ == "__main__":
     unittest.main()
