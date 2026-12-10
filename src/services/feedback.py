@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -60,16 +62,58 @@ def read_backlight_percentage(device_dir: Path) -> int | None:
         return None
 
 
+def _set_backlight_via_logind(device_name: str, raw: int) -> bool:
+    """Set backlight brightness via systemd-logind D-Bus for unprivileged sessions."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        bus.call_sync(
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1/session/auto",
+            "org.freedesktop.login1.Session",
+            "SetBrightness",
+            GLib.Variant("(ssu)", ("backlight", device_name, max(0, int(raw)))),
+            None,
+            Gio.DBusCallFlags.NONE,
+            500,
+            None,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _set_backlight_via_cli(device_name: str, clamped_pct: int) -> bool:
+    """Fallback to `brightnessctl` if available when sysfs and logind are unavailable."""
+    bctl = shutil.which("brightnessctl")
+    if not bctl:
+        return False
+    try:
+        proc = subprocess.run(
+            [bctl, "-d", device_name, "set", f"{clamped_pct}%"],
+            capture_output=True,
+            timeout=0.5,
+            check=False,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
 def write_backlight_percentage(device_dir: Path, percentage: int) -> bool:
-    """Write backlight brightness percentage (0..100) directly via sysfs."""
+    """Write backlight brightness percentage (0..100) via sysfs, logind, or brightnessctl."""
     try:
         maximum = int((device_dir / "max_brightness").read_text(encoding="utf-8").strip())
         if maximum <= 0:
             return False
         clamped = max(0, min(100, int(round(percentage))))
         raw = max(0, min(maximum, round((clamped / 100.0) * maximum)))
-        (device_dir / "brightness").write_text(f"{raw}\n", encoding="utf-8")
-        return True
+        try:
+            (device_dir / "brightness").write_text(f"{raw}\n", encoding="utf-8")
+            return True
+        except OSError:
+            if _set_backlight_via_logind(device_dir.name, raw):
+                return True
+            return _set_backlight_via_cli(device_dir.name, clamped)
     except Exception:
         return False
 
@@ -131,7 +175,8 @@ class FeedbackWatcher:
         clamped = max(0, min(100, int(round(percentage))))
         ok = write_backlight_percentage(self._backlight_dir, clamped)
         if ok:
-            self._last_brightness = clamped
+            actual = read_backlight_percentage(self._backlight_dir)
+            self._last_brightness = clamped if actual is None else actual
         return ok
 
     def get_volume(self) -> tuple[int, bool] | None:

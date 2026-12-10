@@ -219,6 +219,43 @@ class ServicesTests(unittest.TestCase):
         self.assertEqual(_wireguard_status_class(snap_bad), "bad")
         self.assertEqual(_host_status_class(snap_bad.hosts[0].reachable), "bad")
 
+    def test_backlight_write_falls_back_to_logind_on_permission_error(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import MagicMock
+        from src.services.feedback import write_backlight_percentage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dev = Path(tmp) / "amdgpu_bl1"
+            dev.mkdir()
+            (dev / "max_brightness").write_text("1000\n", encoding="utf-8")
+            (dev / "brightness").write_text("250\n", encoding="utf-8")
+
+            # Direct sysfs write succeeds when writable
+            self.assertTrue(write_backlight_percentage(dev, 40))
+            self.assertEqual((dev / "brightness").read_text(encoding="utf-8").strip(), "400")
+
+            # On PermissionError (root-owned sysfs), falls back to logind SetBrightness
+            mock_bus = MagicMock()
+            orig_write_text = Path.write_text
+
+            def _deny_brightness(self_path, data, *args, **kwargs):
+                if self_path.name == "brightness":
+                    raise PermissionError("read-only sysfs")
+                return orig_write_text(self_path, data, *args, **kwargs)
+
+            with (
+                patch.object(Path, "write_text", _deny_brightness),
+                patch("src.services.feedback.Gio.bus_get_sync", return_value=mock_bus),
+            ):
+                self.assertTrue(write_backlight_percentage(dev, 50))
+            mock_bus.call_sync.assert_called_once()
+            call_args = mock_bus.call_sync.call_args[0]
+            self.assertEqual(call_args[0], "org.freedesktop.login1")
+            self.assertEqual(call_args[2], "org.freedesktop.login1.Session")
+            self.assertEqual(call_args[3], "SetBrightness")
+            self.assertEqual(call_args[4].unpack(), ("backlight", "amdgpu_bl1", 500))
+
 
 if __name__ == "__main__":
     unittest.main()
